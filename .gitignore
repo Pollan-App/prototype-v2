@@ -4,3 +4,4 @@ exports/
 redis-data/
 __pycache__/
 .pytest_cache/
+dump.rdb

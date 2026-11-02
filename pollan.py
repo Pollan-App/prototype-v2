@@ -3,11 +3,13 @@
 
     pollan.py init                         start a local Redis server (append-only file on)
     pollan.py close                        stop it
+    pollan.py nuke                         delete the SQLite file and all Redis data, to start from zero
     pollan.py seed                         load the fake users and groups
     pollan.py upload FILE.md               save a poll (named after the md's first heading)
     pollan.py serve                        run the web app (students at /, the host at /host)
     pollan.py start "TITLE" --group NAME   start a session from the terminal (the host can also do it in the web app)
     pollan.py simulate [SESSION_ID]        play simulated students in a running session
+    pollan.py demo                         init, seed, upload the sample poll and serve, in one go
     pollan.py recover                      end sessions left running by a crash and flush Redis
     pollan.py sessions                     list sessions
     pollan.py export SESSION_ID            write a session's results and attendance CSVs
@@ -16,13 +18,14 @@ import argparse
 import logging
 import socket
 import sys
+import redis
+import uvicorn
 from pathlib import Path
 
 from pollan import config, db as pdb, store
 
 
 def make_redis(args):
-    import redis
     r = redis.Redis.from_url(args.redis_url, decode_responses=True)
     try:
         r.ping()
@@ -57,6 +60,28 @@ def cmd_close(args, conn):
     print(redisctl.close(args.redis_url))
 
 
+def cmd_nuke(args, conn):
+    from pollan import redisctl
+    redisctl.require_local(args.redis_url)  # refuse a remote server before asking anything
+    db_path = Path(args.db)
+    files = [db_path, *(db_path.with_name(db_path.name + suffix) for suffix in ("-wal", "-shm"))]
+    print(f"this deletes ALL polls, sessions, answers and users in {db_path}, empties the Redis server at "
+          f"{args.redis_url} and deletes {config.REDIS_DIR}. Stop `serve` first.")
+    if not args.yes:
+        try:
+            answer = input("type 'nuke' to continue: ").strip()
+        except EOFError:  # no terminal to ask on
+            answer = ""
+        if answer != "nuke":
+            print("cancelled (use --yes to skip the question)" if not answer else "cancelled")
+            return
+    conn.close()
+    print(redisctl.nuke(args.redis_url))
+    for f in files:
+        f.unlink(missing_ok=True)
+    print(f"deleted {db_path}; run init, seed and upload to start again")
+
+
 def cmd_seed(args, conn):
     print("seeded users and groups" if pdb.seed(conn) else "already seeded, nothing changed")
 
@@ -81,14 +106,31 @@ def cmd_recover(args, conn):
 
 
 def cmd_serve(args, conn):
-    import uvicorn
     from pollan import web
     r = make_redis(args)
     recover(conn, r)  # boot recovery: a session left running by a crash is flushed and ended
     conn.close()
     ip = lan_address()
     print(f"students: http://{ip}:{args.port}/\nhost:     http://{ip}:{args.port}/host   (host@gmail.com / 67)", flush=True)
-    uvicorn.run(web.create_app(args.db, r), host=args.host, port=args.port, log_level="warning")
+    print("press Ctrl+C to stop the server (a running session stays marked running until the next serve or recover)", flush=True)
+    try:
+        # connected browsers keep websockets open; don't let them hold up shutdown
+        uvicorn.run(web.create_app(args.db, r), host=args.host, port=args.port, log_level="warning",
+                    timeout_graceful_shutdown=2)
+    except KeyboardInterrupt:
+        pass
+    print("\nserver stopped")
+
+
+def cmd_demo(args, conn):
+    sample = config.ROOT / "test-data" / "PossibleTemplate.md"
+    cmd_init(args, conn)
+    cmd_seed(args, conn)
+    try:
+        cmd_upload(argparse.Namespace(file=sample, creator=None), conn)
+    except store.PollanError as e:
+        print(f"sample poll not uploaded: {e}")
+    cmd_serve(args, conn)
 
 
 def cmd_start(args, conn):
@@ -143,6 +185,9 @@ def main(argv=None):
     cl = sub.add_parser("close", help="stop the local Redis server")
     cl.add_argument("--force", action="store_true", help="stop it even if a session is still running")
     cl.set_defaults(func=cmd_close)
+    nk = sub.add_parser("nuke", help="delete the SQLite file and all Redis data")
+    nk.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    nk.set_defaults(func=cmd_nuke)
     sub.add_parser("seed").set_defaults(func=cmd_seed)
     up = sub.add_parser("upload")
     up.add_argument("file")
@@ -152,6 +197,10 @@ def main(argv=None):
     sv.add_argument("--host", default="0.0.0.0", help="address to listen on (default: all, so phones can reach it)")
     sv.add_argument("--port", type=int, default=8000)
     sv.set_defaults(func=cmd_serve)
+    dm = sub.add_parser("demo", help="init, seed, upload the sample poll and serve")
+    dm.add_argument("--host", default="0.0.0.0", help="address to listen on (default: all, so phones can reach it)")
+    dm.add_argument("--port", type=int, default=8000)
+    dm.set_defaults(func=cmd_demo)
     st = sub.add_parser("start", help="start a session")
     st.add_argument("title", help="poll title (the md's first heading)")
     st.add_argument("--group", required=True)

@@ -107,3 +107,39 @@ def test_cli_close_refuses_while_a_session_runs(db_path, db, r, poll):
                            "--redis-url", "redis://127.0.0.1:6392/0", "close"],
                           capture_output=True, text=True, cwd=ROOT)
     assert done.returncode == 1 and "still running" in done.stderr
+
+
+def run_cli(db_path, *args, input=None):
+    return subprocess.run([sys.executable, str(ROOT / "pollan.py"), "--db", str(db_path), *args],
+                          capture_output=True, text=True, cwd=ROOT, input=input)
+
+
+@needs_server
+def test_nuke_deletes_sqlite_and_redis_data(tmp_path, monkeypatch):
+    db_path = tmp_path / "nuke.db"
+    url = "redis://127.0.0.1:6393/0"
+    monkeypatch.setenv("POLLAN_REDIS_DIR", str(tmp_path / "rd"))
+    assert not redisctl.is_up(url), "port 6393 is in use"
+    try:
+        redisctl.init(url, tmp_path / "rd")
+        assert run_cli(db_path, "--redis-url", url, "seed").returncode == 0
+        redis.Redis.from_url(url).set("k", "v")
+        assert db_path.exists()
+        # anything but "nuke" cancels and deletes nothing
+        assert "cancelled" in run_cli(db_path, "--redis-url", url, "nuke", input="no\n").stdout
+        assert db_path.exists() and redisctl.is_up(url)
+        done = run_cli(db_path, "--redis-url", url, "nuke", "--yes")
+        assert done.returncode == 0, done.stderr
+        assert not list(tmp_path.glob("nuke.db*")) and not (tmp_path / "rd").exists()
+        assert not redisctl.is_up(url)
+    finally:
+        if redisctl.is_up(url):
+            redisctl.close(url)
+
+
+def test_nuke_without_a_terminal_cancels_and_refuses_remote_hosts(db_path, db):
+    db.close()
+    done = run_cli(db_path, "--redis-url", "redis://127.0.0.1:6394/0", "nuke", input="")
+    assert done.returncode == 0 and "cancelled" in done.stdout and db_path.exists()
+    done = run_cli(db_path, "--redis-url", "redis://10.0.0.5:6379/0", "nuke", "--yes")
+    assert done.returncode == 1 and "not this machine" in done.stderr and db_path.exists()

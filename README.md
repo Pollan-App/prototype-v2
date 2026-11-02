@@ -1,10 +1,9 @@
 # Pollan database mockup
 
-> [!NOTE] Disclaimer
+> [!NOTE]
 > This first commit is pretty vibe coded, little code was handwritten outside of planning documents and long conversations with claude. Further improvements and cleanups will follow suit. For now this serves as a rough draft.
 
 ## Purpose
-
 Pollan is a classroom polling application: a host runs a poll, students answer from their own devices, and the host watches the results arrive live. This repository is a mockup of its **database side**, wrapped in a small web app so it can be demoed on real devices. It tests how answers flow through Redis (fast, live) into SQLite (permanent), and how the host sees live and final results.
 
 The finished project will run locally on a Raspberry Pi behind a travel router, with no internet access. Nothing here depends on an outside service: the pages are plain HTML and JavaScript served by the app itself.
@@ -28,18 +27,33 @@ pip install -r requirements.txt
 pytest
 ```
 
-`requirements.txt` lists `redis`, `starlette`, `uvicorn`, `websockets`, `fakeredis`, `httpx` and `pytest`. The 54 tests run without a server (they use `fakeredis`); only the `init`/`close` test starts a real one on port 6391 and is skipped if none is installed.
+`requirements.txt` lists `redis`, `starlette`, `uvicorn`, `websockets`, `fakeredis`, `httpx` and `pytest`. The 56 tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and is skipped if none is installed.
 
-### Running the demo
+### Commands
+Run them as `python pollan.py <command>`. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).
+
 | Command | What it does |
 |---|---|
-|`python pollan.py init` | starts Redis in the background, append-only file on |
-|`python pollan.py seed`|fake users, plus groups CS492 (all 50 users) and CS101 (users 0-4)|
-|`python pollan.py upload test-data/PossibleTemplate.md`|saves the poll "Test question"|
-|`python pollan.py serve`|the web app; prints the two addresses|
+| `demo [--host ADDR] [--port N]` | Shortcut for the four steps below: `init`, `seed`, `upload test-data/PossibleTemplate.md`, then `serve`. Safe to run again (steps already done are skipped). |
+| `init` | Starts Redis in the background with the append-only file on (data and log in `redis-data/`). Does nothing if a server is already running there, and warns if that one has no append-only file. |
+| `seed` | Loads `test-data/users.txt` (fake users) and `test-data/groups.sql` (groups CS492 with all 50 users, CS101 with users 0-4). Does nothing if users already exist. |
+| `upload FILE.md [--creator EMAIL]` | Parses the md and saves the poll, e.g. `test-data/PossibleTemplate.md` saves "Test question". Errors if the file has no heading or a poll with that title exists. |
+| `serve [--host ADDR] [--port N]` | Runs the web app and prints the two addresses (default `0.0.0.0:8000`, so phones on the network can reach it). Press **Ctrl+C** to stop it. Ends and flushes any session left running first. |
+| `simulate [SESSION_ID] [--users N]` | Plays simulated students in a running session until it ends. |
+| `start "TITLE" --group NAME` | Starts a session from the terminal (the host can also do this in the web app). |
+| `sessions` | Lists every session. |
+| `export SESSION_ID [--results] [--attendance] [--out-dir DIR]` | Writes the CSVs of any session (both unless you pick one) to `exports/`. |
+| `recover` | Ends sessions left running by a crash and flushes Redis, without starting the server. |
+| `close [--force]` | Stops the local Redis server. Refuses while a session is running unless you pass `--force`. |
+| `nuke [--yes]` | **Deletes everything** to start from zero: the SQLite file (and its `-wal`/`-shm`), every key in Redis, and `redis-data/`. Asks you to type `nuke` first unless `--yes`. Leaves `exports/` alone. Stop `serve` first. Run `demo` (or `init`, `seed` and `upload`) again afterwards. |
 
+Global flags go before the command: `--db PATH` and `--redis-url URL`. Environment variables: `POLLAN_DB`, `POLLAN_REDIS`, `POLLAN_REDIS_DIR`, `POLLAN_FLUSH`, `POLLAN_EXPORTS`. The SQLite file defaults to `pollan.db`.
 
-Then, in a browser:
+`init` and `close` run `redis-server` (or `valkey-server`) on the port in `--redis-url` and only manage a server on this machine. The append-only file is what keeps answers safe in a crash. You can also start Redis yourself with `redis-server --appendonly yes --appendfsync everysec`.
+
+### Using the demo
+
+After `serve` is running, in a browser:
 
 - **Host:** `http://localhost:8000/host`, sign in as `host@gmail.com` / `67`. Pick the poll and a group, press *Start session*, and move through the questions with *Next question* / *End session*.
 - **Students:** `http://<this machine's address>:8000/` (`serve` prints it) on phones or other tabs. Sign in as `0@gmail.com` / `0`, `1@gmail.com` / `1`, and so on up to 49. Students in a group see that group's session; everyone else just sees "waiting".
@@ -47,23 +61,7 @@ Then, in a browser:
 
 Start `serve` **before** starting a session: `serve` treats any session still marked running as left over from a crash and ends it. Use `CS101` (5 members) to see non-members being turned away; `CS492` contains every user.
 
-When you are done: `python pollan.py close` stops Redis (it refuses while a session is running, unless you pass `--force`).
-
-`init` runs `redis-server` (or `valkey-server`) on the port in `--redis-url`, **with the append-only file on**, which is what keeps answers safe in a crash. Its data and log go in `redis-data/`. It does nothing if a server is already running there (and warns if that one has no append-only file). Both `init` and `close` only manage a server on this machine. You can still start Redis yourself with `redis-server --appendonly yes --appendfsync everysec`.
-
-| Command | What it does |
-|---|---|
-| `init` / `close [--force]` | Start / stop the local Redis server. |
-| `seed` | Loads `test-data/users.txt` and `test-data/groups.sql`. Does nothing if users already exist. |
-| `upload FILE.md [--creator EMAIL]` | Parses the md and saves the poll. Errors if the file has no heading or a poll with that title exists. |
-| `serve [--host ADDR] [--port N]` | Runs the web app (default `0.0.0.0:8000`, so phones on the network can reach it). Ends and flushes any session left running first. |
-| `start "TITLE" --group NAME` | Starts a session from the terminal (the host can also do this in the web app). |
-| `simulate [SESSION_ID] [--users N]` | Plays simulated students in a running session until it ends. |
-| `recover` | Ends sessions left running by a crash and flushes Redis, without starting the server. |
-| `sessions` | Lists every session. |
-| `export SESSION_ID [--results] [--attendance] [--out-dir DIR]` | Writes the CSVs of any session (both unless you pick one) to `exports/`. |
-
-Global flags go before the subcommand: `--db PATH` and `--redis-url URL`. Environment variables: `POLLAN_DB`, `POLLAN_REDIS`, `POLLAN_REDIS_DIR`, `POLLAN_FLUSH`, `POLLAN_EXPORTS`. The SQLite file defaults to `pollan.db`.
+When you are done: Ctrl+C stops `serve`, and `python pollan.py close` stops Redis. To wipe everything and test from zero: `python pollan.py nuke`, then `demo` again.
 
 ## Workflow
 
@@ -179,9 +177,32 @@ test-data/       PossibleTemplate.md, users.txt (fake users), groups.sql
 - **Fingerprints per answer.** Each answer stores a fingerprint, and the report counts them per user. A collision means the same fingerprint under two different users, an estimate rather than proof. The student page computes a stand-in from the browser's properties and a canvas rendering (FingerprintJS itself would be vendored locally, since the router has no internet); two students signed in from the same browser therefore collide, which is an easy way to see the report work. Simulated students get a random number from 1 to 100.
 - **Absent means no answers.** Absentees are the group's members with no answers in the session, using the group as it is now. A later membership change would change an old session's absentee list; a roster snapshot is left for later.
 - **Fake accounts.** `@gmail.com` emails and placeholder passwords, compared as plain text; there is no real hashing, and tokens travel in the websocket URL. Fine for a demo on a private network, not beyond it.
-- **Kept out for now:** media on questions, LaTeX rendering, grading of free-response answers, groupless polls, uploading polls from the web app, and several hosts at once.
+- **Kept out for now:** see the TODOs at the end.
 
-## Known gaps
+## Disclaimers
 
-- The two web pages' JavaScript has not been run in a real browser (none was available while it was written): the server side, the websocket protocol and the page-serving are covered by tests and by a run against a real Redis, but click through both pages once and report anything that looks off.
-- Killing the server process (rather than Redis) mid-session on a real Redis, and running Redis without the append-only file, are untested.
+This is a rough demo of the database side, not a finished or secure product.
+
+- **Mostly vibe coded.** Little of the code was handwritten; expect rough edges and cleanups.
+- **Not secure.** Accounts are fake `@gmail.com` addresses with placeholder passwords compared as plain text (no hashing), tokens travel in the websocket URL, and there is no HTTPS. Only run it on a private network.
+- **Fingerprints are a stand-in.** They come from browser properties and a canvas rendering, not FingerprintJS. Two students in the same browser collide, and a collision is an estimate, not proof of anything.
+- **Can lose about a second of answers.** On a crash or power cut, Redis with AOF `everysec` can lose roughly the last second. Sessions left running are force-ended on the next `serve` or `recover`, not resumed.
+- **Absentees use the current roster.** Changing a group's members changes the absentee list of old sessions.
+- **One host, one machine.** No several hosts at once, and `init`, `close` and `nuke` only manage a Redis server on this machine.
+- **Limited content.** No media on questions, no LaTeX rendering (stored as raw text), and free-response answers are never graded.
+- **`nuke` is irreversible.** It deletes the SQLite file and all Redis data with no backup. CSVs already in `exports/` are kept.
+- **Tests are not exhaustive.** They use `fakeredis`, so real-Redis behaviour is only covered by the one `init`/`close` test.
+
+## TODOs
+Ideas for new versions:
+
+- [ ] Real password hashing and tokens that don't travel in URLs (plus HTTPS if it ever leaves the private network).
+- [ ] FingerprintJS vendored locally, replacing the stand-in fingerprint.
+- [ ] Snapshot the group roster when a session starts, so old absentee lists don't change.
+- [ ] Resume a session after a crash instead of force-ending it.
+- [ ] Upload polls from the web app instead of the terminal.
+- [ ] Media on questions and LaTeX rendering.
+- [ ] Grading of free-response answers.
+- [ ] Polls that don't need a group.
+- [ ] More variety in question types
+- [ ] An Obsidian plugin to quickly make the polls and options for them

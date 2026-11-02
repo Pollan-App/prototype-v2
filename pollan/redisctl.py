@@ -17,7 +17,7 @@ def _host_port(url):
     return u.hostname or "localhost", u.port or 6379
 
 
-def _require_local(url):
+def require_local(url):
     host, port = _host_port(url)
     if host not in LOCAL_HOSTS:
         raise PollanError(f"{host} is not this machine; init/close only manage a local server")
@@ -44,7 +44,7 @@ def init(url=None, data_dir=None):
     """Start the server in the background. Returns a message describing what happened."""
     url = url or config.REDIS_URL
     data_dir = data_dir or config.REDIS_DIR
-    host, port = _require_local(url)
+    host, port = require_local(url)
     if is_up(url):
         aof = redis.Redis.from_url(url, decode_responses=True).config_get("appendonly").get("appendonly")
         note = "" if aof == "yes" else (" WARNING: it is running without the append-only file, so a crash can "
@@ -69,7 +69,7 @@ def init(url=None, data_dir=None):
 def close(url=None):
     """Shut the server down (the append-only file is flushed first). Returns a message."""
     url = url or config.REDIS_URL
-    _, port = _require_local(url)
+    _, port = require_local(url)
     if not is_up(url):
         return f"no server is running on port {port}"
     try:
@@ -79,3 +79,16 @@ def close(url=None):
     if not _wait(url, False):
         raise PollanError(f"the server on port {port} did not shut down")
     return f"stopped the server on port {port}"
+
+
+def nuke(url=None, data_dir=None):
+    """Empty the server, stop it and delete its data directory. Returns a message."""
+    url = url or config.REDIS_URL
+    data_dir = data_dir or config.REDIS_DIR
+    require_local(url)
+    if is_up(url):
+        redis.Redis.from_url(url).flushall()  # also wipes a server started by hand with another data dir
+        close(url)
+    if data_dir.exists():
+        shutil.rmtree(data_dir)
+    return f"emptied and stopped Redis, deleted {data_dir}"
