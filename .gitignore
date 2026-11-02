@@ -1,0 +1,6 @@
+.venv/
+pollan.db*
+exports/
+redis-data/
+__pycache__/
+.pytest_cache/

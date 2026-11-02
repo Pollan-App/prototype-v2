@@ -1,0 +1,26 @@
+import sqlite3
+from pathlib import Path
+
+from . import config
+
+SCHEMA = Path(__file__).with_name("schema.sql")
+
+
+def connect(path=None, init=True):
+    """Open the SQLite DB with FKs on and WAL mode, creating the schema unless init=False."""
+    conn = sqlite3.connect(str(path or config.DB_PATH), timeout=5)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    if init:
+        conn.executescript(SCHEMA.read_text())
+    return conn
+
+
+def seed(conn, users_sql=None, groups_sql=None):
+    """Load the fake users and groups. Returns False (doing nothing) if users already exist."""
+    if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+        return False
+    conn.executescript((users_sql or config.USERS_SQL).read_text())
+    conn.executescript((groups_sql or config.GROUPS_SQL).read_text())
+    return True

@@ -1,0 +1,7 @@
+redis
+starlette
+uvicorn
+websockets
+fakeredis
+httpx
+pytest

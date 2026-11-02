@@ -1,0 +1,62 @@
+CREATE TABLE IF NOT EXISTS users (
+    email       TEXT PRIMARY KEY,
+    hashed_pass TEXT NOT NULL,
+    first_name  TEXT NOT NULL,
+    last_name   TEXT NOT NULL,
+    role        TEXT NOT NULL CHECK (role IN ('host', 'user'))
+);
+
+CREATE TABLE IF NOT EXISTS polls (
+    poll_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    title         TEXT NOT NULL UNIQUE,            -- first heading of the md
+    created_at    TEXT NOT NULL,                   -- ISO 8601 UTC
+    creator_email TEXT NOT NULL REFERENCES users(email)
+);
+
+CREATE TABLE IF NOT EXISTS questions (
+    question_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    poll_id     INTEGER NOT NULL REFERENCES polls(poll_id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    prompt      TEXT NOT NULL,
+    type        TEXT NOT NULL CHECK (type IN ('mcq', 'frq')),
+    answers     TEXT NOT NULL CHECK (json_valid(answers)),   -- mcq: ["A","B","C","D"], frq: []
+    correct     TEXT CHECK (json_valid(correct)),            -- mcq: [0] ([] = ungraded), frq: NULL
+    CHECK (type = 'frq' OR correct IS NOT NULL),
+    UNIQUE (poll_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS groups (
+    group_name TEXT NOT NULL,
+    email      TEXT NOT NULL REFERENCES users(email),
+    PRIMARY KEY (group_name, email)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    poll_id             INTEGER NOT NULL REFERENCES polls(poll_id),
+    group_name          TEXT NOT NULL,
+    status              TEXT NOT NULL CHECK (status IN ('running', 'ended')),
+    current_question_id INTEGER REFERENCES questions(question_id),
+    start_time          TEXT NOT NULL,
+    end_time            TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_running_per_group ON sessions(group_name) WHERE status = 'running';
+
+CREATE TABLE IF NOT EXISTS session_questions (
+    session_id  INTEGER NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    question_id INTEGER NOT NULL REFERENCES questions(question_id),
+    opened_at   TEXT NOT NULL,
+    closed_at   TEXT,
+    PRIMARY KEY (session_id, question_id)
+);
+
+CREATE TABLE IF NOT EXISTS answers (
+    session_id  INTEGER NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    question_id INTEGER NOT NULL REFERENCES questions(question_id),
+    user_email  TEXT NOT NULL REFERENCES users(email),
+    submission  TEXT NOT NULL,                     -- mcq: JSON list of chosen option indexes; frq: the raw text
+    timestamp   TEXT NOT NULL,
+    fingerprint TEXT,                              -- demo: random "1".."100"
+    PRIMARY KEY (session_id, question_id, user_email)   -- last write wins via upsert
+);
+CREATE INDEX IF NOT EXISTS answers_fingerprint ON answers(session_id, fingerprint);

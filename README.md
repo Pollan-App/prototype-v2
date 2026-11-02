@@ -1,0 +1,187 @@
+# Pollan database mockup
+
+> [!NOTE] Disclaimer
+> This first commit is pretty vibe coded, little code was handwritten outside of planning documents and long conversations with claude. Further improvements and cleanups will follow suit. For now this serves as a rough draft.
+
+## Purpose
+
+Pollan is a classroom polling application: a host runs a poll, students answer from their own devices, and the host watches the results arrive live. This repository is a mockup of its **database side**, wrapped in a small web app so it can be demoed on real devices. It tests how answers flow through Redis (fast, live) into SQLite (permanent), and how the host sees live and final results.
+
+The finished project will run locally on a Raspberry Pi behind a travel router, with no internet access. Nothing here depends on an outside service: the pages are plain HTML and JavaScript served by the app itself.
+
+What the mockup demonstrates:
+
+- uploading a poll from a markdown file,
+- starting a session of that poll for a group,
+- students answering from a phone or laptop browser over a websocket (or simulated students, from the terminal),
+- the host's live view of answer counts,
+- periodic saving from Redis to SQLite, and recovery after a crash or unplug,
+- end-of-session results: counts per option, scores, absentees, fingerprint collisions, and results and attendance CSV exports (for any past session too).
+
+## Installation and testing
+
+Requirements: Python 3 and a Redis-compatible server (Redis or Valkey).
+
+```
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+pytest
+```
+
+`requirements.txt` lists `redis`, `starlette`, `uvicorn`, `websockets`, `fakeredis`, `httpx` and `pytest`. The 54 tests run without a server (they use `fakeredis`); only the `init`/`close` test starts a real one on port 6391 and is skipped if none is installed.
+
+### Running the demo
+| Command | What it does |
+|---|---|
+|`python pollan.py init` | starts Redis in the background, append-only file on |
+|`python pollan.py seed`|fake users, plus groups CS492 (all 50 users) and CS101 (users 0-4)|
+|`python pollan.py upload test-data/PossibleTemplate.md`|saves the poll "Test question"|
+|`python pollan.py serve`|the web app; prints the two addresses|
+
+
+Then, in a browser:
+
+- **Host:** `http://localhost:8000/host`, sign in as `host@gmail.com` / `67`. Pick the poll and a group, press *Start session*, and move through the questions with *Next question* / *End session*.
+- **Students:** `http://<this machine's address>:8000/` (`serve` prints it) on phones or other tabs. Sign in as `0@gmail.com` / `0`, `1@gmail.com` / `1`, and so on up to 49. Students in a group see that group's session; everyone else just sees "waiting".
+- **Simulated students**, from a second terminal, once a session is running: `python pollan.py simulate --users 30`. They follow the host's questions, answer at random times, and show up in the live view like real ones.
+
+Start `serve` **before** starting a session: `serve` treats any session still marked running as left over from a crash and ends it. Use `CS101` (5 members) to see non-members being turned away; `CS492` contains every user.
+
+When you are done: `python pollan.py close` stops Redis (it refuses while a session is running, unless you pass `--force`).
+
+`init` runs `redis-server` (or `valkey-server`) on the port in `--redis-url`, **with the append-only file on**, which is what keeps answers safe in a crash. Its data and log go in `redis-data/`. It does nothing if a server is already running there (and warns if that one has no append-only file). Both `init` and `close` only manage a server on this machine. You can still start Redis yourself with `redis-server --appendonly yes --appendfsync everysec`.
+
+| Command | What it does |
+|---|---|
+| `init` / `close [--force]` | Start / stop the local Redis server. |
+| `seed` | Loads `test-data/users.txt` and `test-data/groups.sql`. Does nothing if users already exist. |
+| `upload FILE.md [--creator EMAIL]` | Parses the md and saves the poll. Errors if the file has no heading or a poll with that title exists. |
+| `serve [--host ADDR] [--port N]` | Runs the web app (default `0.0.0.0:8000`, so phones on the network can reach it). Ends and flushes any session left running first. |
+| `start "TITLE" --group NAME` | Starts a session from the terminal (the host can also do this in the web app). |
+| `simulate [SESSION_ID] [--users N]` | Plays simulated students in a running session until it ends. |
+| `recover` | Ends sessions left running by a crash and flushes Redis, without starting the server. |
+| `sessions` | Lists every session. |
+| `export SESSION_ID [--results] [--attendance] [--out-dir DIR]` | Writes the CSVs of any session (both unless you pick one) to `exports/`. |
+
+Global flags go before the subcommand: `--db PATH` and `--redis-url URL`. Environment variables: `POLLAN_DB`, `POLLAN_REDIS`, `POLLAN_REDIS_DIR`, `POLLAN_FLUSH`, `POLLAN_EXPORTS`. The SQLite file defaults to `pollan.db`.
+
+## Workflow
+
+### The poll file
+
+This is designed to be easily created with Obsidian.
+
+```
+# Test question                       <- the first heading is the poll's name
+1. What is 2+2?                       <- each numbered item is a question
+	- [ ] 3                           <- checkbox lines are the options; [x] marks a correct one
+	- [x] 4
+2. What's your name?                  <- no options: free response
+3. No correct answer here             <- options but none marked: shown, never scored
+	- [ ] ok
+	- [ ] ok2
+```
+
+### A session, step by step
+
+1. **Upload.** The md becomes a reusable poll with ordered questions. LaTeX such as `$x^{2}$` is stored as raw text.
+2. **Start.** Starting checks the poll and group exist and that the group has no running session. It creates a session, copies the group's members into Redis, and opens question 1.
+3. **Students connect.** A student signs in and their page opens a websocket. If one of their groups has a running session they receive the open question (prompt and options only, never the correct answers); otherwise the page waits and picks the session up when it starts.
+4. **Question loop.**
+   - An answer is accepted only from a group member and only for the currently open question. It is written to Redis; sending another answer replaces the first (the last one wins). The page confirms each answer.
+   - The host's page, pushed over its own websocket whenever something changes, shows a bar per option plus how many members have answered out of the total. For free-response questions it shows the latest responses instead.
+   - Every 2 seconds the changed answers are saved to SQLite.
+   - **Next question** flushes, closes the question, and opens the next; every student's page switches. On the last question the button is **Finish**.
+5. **End.** **End session** (or finishing the last question) does a final flush, marks the session `ended`, and deletes the session's Redis keys. SQLite is then the only copy. Students see "session ended".
+6. **Results.** Read from SQLite only:
+   - per question, how many chose each option with the correct one marked (or the list of free-response answers),
+   - per student, the score (graded multiple-choice only),
+   - participation and the list of absentees,
+   - fingerprint report: each student's fingerprints with counts, and any fingerprint seen under two different users,
+   - **Export results**: one row per group member, one column per question, plus the score (`session_<id>.csv`),
+   - **Export attendance**: one row per group member with `present` / `absent` (present = answered at least one question), how many questions they answered out of the questions asked, and the session id, poll, group and start time on every row so several sessions' files can be combined (`session_<id>_attendance.csv`).
+
+   The host's page lists every past session; click one to see its results and download either CSV. `pollan.py export SESSION_ID` writes the same files from the terminal.
+
+### If the app dies
+
+Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `serve` (or `pollan.py recover`) finds every session still marked `running`, flushes everything left in Redis to SQLite, marks it `ended`, and deletes its Redis keys. With AOF `everysec`, at most about a second of answers can be lost to a power cut.
+
+## Stack
+
+| Piece | Role |
+|---|---|
+| **Python** | `argparse` CLI, the store logic, simulated students, stats. |
+| **Starlette + uvicorn** | The web app: JSON endpoints plus websockets. |
+| **Plain HTML/JS** | A student page and a host page in `pollan/static/`, no build step and no outside libraries (the router has no internet). |
+| **Redis** | Live state: the open question, who may answer, the answers themselves, what still needs saving, logins, and the events that drive live updates. |
+| **SQLite** | Permanent storage (foreign keys on, WAL mode). |
+| **pytest + fakeredis** | The test suite. |
+
+### SQLite schema
+
+```
+users(email, hashed_pass, first_name, last_name, role)
+polls(poll_id, title, created_at, creator_email)
+questions(question_id, poll_id, position, prompt, type, answers, correct)
+groups(group_name, email)
+sessions(session_id, poll_id, group_name, status, current_question_id, start_time, end_time)
+session_questions(session_id, question_id, opened_at, closed_at)
+answers(session_id, question_id, user_email, submission, timestamp, fingerprint)
+```
+
+The full DDL, with constraints, is in [pollan/schema.sql](pollan/schema.sql).
+
+### Redis keys
+
+| Key | Type | Holds |
+|---|---|---|
+| `session:{id}:state` | hash | status, current question id, the question as students receive it |
+| `session:{id}:members` | set | emails allowed to receive questions and answer |
+| `session:{id}:q:{qid}:answers` | hash | email -> answer, timestamp, fingerprint |
+| `session:{id}:dirty` | set | answers changed since the last flush |
+| `session:{id}:events` | pub/sub | question changed, answer, ended: wakes the websocket handlers |
+| `auth:{token}` | string | a login (email, role, name), expires after 12 hours |
+
+### Web endpoints
+
+| What it is| What it does |
+|---|---|
+| `GET /`, `GET /host` | The student and host pages. |
+| `POST /api/login`, `GET /api/me` | Sign in with a seeded account and get a token. |
+| `WS /ws/student?token=` | Server sends `waiting`, `question`, `ended` and `ack`; the student sends `answer`. |
+| `WS /ws/host/{id}?token=` | Pushes the host's live view whenever it changes. |
+| `GET /api/host/overview`, `POST /api/host/sessions` | Polls, groups and sessions; start a session. |
+| `GET /api/host/sessions/{id}` (`/summary`, `/export/results`, `/export/attendance`), `POST .../next`, `POST .../end` | Run a session and read its results. |
+
+### Code
+
+```
+pollan.py        CLI entry: init, close, seed, upload, serve, start, simulate, recover, sessions, export
+pollan/          config, schema.sql, db, parser, store (Redis + SQLite logic), web (the app), static/ (pages),
+                 redisctl (init/close), sim (simulated students), stats (results and CSVs)
+tests/           pytest suite
+test-data/       PossibleTemplate.md, users.txt (fake users), groups.sql
+```
+
+## Design choices
+
+- **Poll vs. session.** A poll is the reusable question list from the md file. A session is one run of a poll for one group. This keeps results from different runs apart, so the same group can run the same poll again and sessions are told apart by `session_id` and `start_time`. A group can have only one running session.
+- **Redis first, SQLite second.** Answers go to Redis so the live view is fast; SQLite gets them in batches. SQLite therefore lags Redis by up to about 2 seconds but is never ahead. The results and export endpoints flush a running session first.
+- **Last answer wins.** A student can change their answer until the question closes. Each answer is stored once per `(session, question, user)` and replaced by upsert.
+- **Only group members take part.** Membership is a Redis set filled at `start`, so the check never touches SQLite. A non-member is sent no question, and their answers are rejected and logged. Questions sent to students never include the correct answers; only the host's view does.
+- **Late answers are rejected.** An answer for any question other than the open one is refused. Closing a question stops new answers first and flushes second, so nothing accepted is lost.
+- **Counts come from the answers themselves.** The live bars are tallied from the answers hash instead of separate counters, so a changed answer cannot make them drift.
+- **Live updates ride on Redis pub/sub.** Every change publishes an event; one listener thread turns events into wake-ups for the websocket handlers, which then read the current state. A burst of answers is coalesced into a few pushes, and students are only woken for question changes, not for each other's answers.
+- **Safe flushing.** Changed entries are taken out of the dirty set before they are read, so an answer that arrives mid-flush is flushed on the next round. If the SQLite write fails, the entries go back in the dirty set. The final flush and crash recovery copy every answer in Redis, not just the dirty ones, in case the dirty set was lost.
+- **Crash means force-end.** A session left running is ended on the next `serve` rather than resumed, after saving everything from Redis.
+- **Two question types.** `mcq` has options and a `correct` list; `frq` (free response, no options, up to 512 characters) has no correct answer and is never scored. An `mcq` with nothing marked is shown but not scored.
+- **Fingerprints per answer.** Each answer stores a fingerprint, and the report counts them per user. A collision means the same fingerprint under two different users, an estimate rather than proof. The student page computes a stand-in from the browser's properties and a canvas rendering (FingerprintJS itself would be vendored locally, since the router has no internet); two students signed in from the same browser therefore collide, which is an easy way to see the report work. Simulated students get a random number from 1 to 100.
+- **Absent means no answers.** Absentees are the group's members with no answers in the session, using the group as it is now. A later membership change would change an old session's absentee list; a roster snapshot is left for later.
+- **Fake accounts.** `@gmail.com` emails and placeholder passwords, compared as plain text; there is no real hashing, and tokens travel in the websocket URL. Fine for a demo on a private network, not beyond it.
+- **Kept out for now:** media on questions, LaTeX rendering, grading of free-response answers, groupless polls, uploading polls from the web app, and several hosts at once.
+
+## Known gaps
+
+- The two web pages' JavaScript has not been run in a real browser (none was available while it was written): the server side, the websocket protocol and the page-serving are covered by tests and by a run against a real Redis, but click through both pages once and report anything that looks off.
+- Killing the server process (rather than Redis) mid-session on a real Redis, and running Redis without the append-only file, are untested.

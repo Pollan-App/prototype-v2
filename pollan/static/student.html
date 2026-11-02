@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pollan</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Pollan</h1>
+    <span class="who" id="who"></span>
+    <button class="secondary" id="logout" hidden>Sign out</button>
+  </header>
+  <main id="app"></main>
+  <script src="/static/common.js"></script>
+  <script>
+    const auth = makeAuth('pollan.student', 'user');
+    const app = $('#app');
+    const fp = fingerprint();
+    let ws = null, current = null, picked = new Set(), box = null;
+
+    $('#logout').onclick = () => { auth.clear(); location.reload(); };
+
+    function status(text, cls = 'muted') {
+      const el = $('#status');
+      if (el) { el.textContent = text; el.className = 'status ' + cls; }
+    }
+
+    function show(...nodes) { app.replaceChildren(...nodes); }
+
+    function waiting(text) {
+      current = null;
+      show(h('div', { class: 'card' }, h('h2', {}, text), h('p', { class: 'muted' }, 'This page updates by itself.')));
+    }
+
+    function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+
+    function submit() {
+      const q = current.question;
+      const submission = q.type === 'mcq' ? [...picked].sort((a, b) => a - b) : box.value;
+      if (q.type === 'mcq' && !submission.length) return status('Pick at least one option.', 'warn');
+      send({ type: 'answer', question_id: q.question_id, submission, fingerprint: fp });
+    }
+
+    function question(msg) {
+      const q = msg.question;
+      if (current && current.question.question_id === q.question_id) return;  // keep what they are typing
+      current = msg;
+      picked = new Set(Array.isArray(msg.my_answer) ? msg.my_answer : []);
+      let input;
+      if (q.type === 'mcq') {
+        input = h('div', {}, q.options.map((text, i) => {
+          const b = h('button', { class: 'option' + (picked.has(i) ? ' on' : ''), type: 'button' }, text);
+          b.onclick = () => { picked.has(i) ? picked.delete(i) : picked.add(i); b.classList.toggle('on'); };
+          return b;
+        }));
+      } else {
+        box = h('textarea', { rows: 4, maxlength: 512, placeholder: 'Your answer (up to 512 characters)' });
+        box.value = typeof msg.my_answer === 'string' ? msg.my_answer : '';
+        input = box;
+      }
+      show(h('div', { class: 'card' },
+        h('div', { class: 'muted' }, `Question ${q.position}`),
+        h('div', { class: 'question' }, q.prompt), input,
+        h('div', { class: 'row' }, h('button', { onclick: submit }, msg.my_answer ? 'Change answer' : 'Submit')),
+        h('div', { id: 'status', class: 'status muted' },
+          msg.my_answer ? 'Your answer is saved. You can change it until the question closes.' : '')));
+    }
+
+    const ackText = {
+      ok: ['Answer saved. You can change it until the question closes.', 'good'],
+      closed: ['Too late: that question is closed.', 'bad'],
+      not_member: ['You are not in this session’s group.', 'bad'],
+      invalid: ['That answer is not valid (empty or too long).', 'warn'],
+      no_session: ['There is no session for you right now.', 'bad'],
+    };
+
+    function connect() {
+      ws = new WebSocket(auth.wsUrl('/ws/student'));
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'waiting') waiting('Waiting for your session to start…');
+        else if (msg.type === 'ended') waiting('This session has ended. Thank you!');
+        else if (msg.type === 'question') question(msg);
+        else if (msg.type === 'ack') status(...(ackText[msg.result] || [msg.result, 'muted']));
+      };
+      ws.onclose = (e) => {
+        if (e.code === 4401) { auth.clear(); return location.reload(); }
+        waiting('Connection lost, reconnecting…');
+        setTimeout(connect, 1500);
+      };
+    }
+
+    async function start(user) {
+      $('#who').textContent = user.name;
+      $('#logout').hidden = false;
+      waiting('Connecting…');
+      connect();
+    }
+
+    (async () => {
+      const user = await auth.user();
+      if (user) start(user); else show(loginCard(auth, 'user', start));
+    })();
+  </script>
+</body>
+</html>

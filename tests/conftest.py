@@ -1,0 +1,39 @@
+from pathlib import Path
+
+import fakeredis
+import pytest
+
+from pollan import db as pdb
+from pollan import store
+
+TEMPLATE = Path(__file__).resolve().parent.parent / "test-data" / "PossibleTemplate.md"
+
+
+@pytest.fixture
+def db_path(tmp_path):
+    return tmp_path / "pollan.db"
+
+
+@pytest.fixture
+def db(db_path):
+    conn = pdb.connect(db_path)
+    pdb.seed(conn)
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def r():
+    return fakeredis.FakeRedis(decode_responses=True)
+
+
+@pytest.fixture
+def poll(db):
+    store.upload_poll(db, TEMPLATE.read_text(), store.default_creator(db))
+    return "Test question"
+
+
+@pytest.fixture
+def session(db, r, poll):
+    """A running CS101 session (members 0-4) on the template poll, at question 1."""
+    return store.start_session(db, r, poll, "CS101")
