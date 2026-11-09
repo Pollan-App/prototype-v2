@@ -12,7 +12,7 @@
     pollan.py demo                         init, seed, upload the sample poll and serve, in one go
     pollan.py recover                      end sessions left running by a crash and flush Redis
     pollan.py sessions                     list sessions
-    pollan.py export SESSION_ID            write a session's results and attendance CSVs
+    pollan.py export SESSION_ID            write a session's results and attendance CSVs (and --xlsx workbook)
 """
 import argparse
 import logging
@@ -169,9 +169,9 @@ def cmd_export(args, conn):
     from pollan import stats
     if not conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (args.session,)).fetchone():
         raise store.PollanError(f"no session {args.session}")
-    both = not (args.results or args.attendance)
+    both = not (args.results or args.attendance or args.xlsx)
     for path in stats.export_session(conn, args.session, args.out_dir, results=args.results or both,
-                                     attendance=args.attendance or both):
+                                     attendance=args.attendance or both, xlsx=args.xlsx):
         print(f"saved {path}")
 
 
@@ -216,6 +216,7 @@ def main(argv=None):
     ex.add_argument("--results", action="store_true", help="only the results CSV")
     ex.add_argument("--attendance", action="store_true", help="only the attendance CSV")
     ex.add_argument("--out-dir", type=Path, default=config.EXPORT_DIR)
+    ex.add_argument("--xlsx", action="store_true", help="the Excel workbook, one sheet per question (on its own, or with the other flags)")
     ex.set_defaults(func=cmd_export)
     args = p.parse_args(argv)
 

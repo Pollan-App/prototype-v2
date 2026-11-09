@@ -5,3 +5,5 @@ websockets
 fakeredis
 httpx
 pytest
+xlsxwriter
+openpyxl

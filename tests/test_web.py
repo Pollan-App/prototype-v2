@@ -231,6 +231,10 @@ def test_summary_and_exports(client):
     res = client.get(f"/api/host/sessions/{sid}/export/results", headers=host)
     assert res.headers["content-disposition"] == f'attachment; filename="session_{sid}.csv"'
     assert res.text.splitlines()[0].startswith("email,first_name,last_name,Q1")
+    res = client.get(f"/api/host/sessions/{sid}/export/xlsx", headers=host)
+    assert res.headers["content-disposition"] == f'attachment; filename="session_{sid}.xlsx"'
+    assert res.headers["content-type"].endswith("spreadsheetml.sheet") and res.content[:2] == b"PK"
+    assert client.get(f"/api/host/sessions/{sid}/export/xlsx").status_code == 401
     assert client.get(f"/api/host/sessions/{sid}/export/nope", headers=host).status_code == 404
     assert client.get(f"/api/host/sessions/{sid}/export/results").status_code == 401
 

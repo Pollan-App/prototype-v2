@@ -143,3 +143,72 @@ def test_nuke_without_a_terminal_cancels_and_refuses_remote_hosts(db_path, db):
     assert done.returncode == 0 and "cancelled" in done.stdout and db_path.exists()
     done = run_cli(db_path, "--redis-url", "redis://10.0.0.5:6379/0", "nuke", "--yes")
     assert done.returncode == 1 and "not this machine" in done.stderr and db_path.exists()
+
+
+def test_xlsx_workbook(db, r, poll, tmp_path):
+    from openpyxl import load_workbook
+    sid = run_session(db, r, poll)
+    paths = stats.export_session(db, sid, tmp_path, results=False, attendance=False, xlsx=True)
+    assert [p.name for p in paths] == [f"session_{sid}.xlsx"]
+    wb = load_workbook(paths[0])
+    assert wb.sheetnames == ["Summary", "Results", "Attendance", "Q1", "Q2"]
+    results = list(wb["Results"].values)
+    assert results[0][:3] == ("email", "first_name", "last_name")
+    assert len(results) == 1 + 5  # CS101 has five members
+    attendance = list(wb["Attendance"].values)
+    assert attendance[0] == ("email", "first_name", "last_name", "status", "questions_answered", "questions_asked")
+    assert {row[0]: row[3] for row in attendance[1:]}["0@gmail.com"] == "present"
+    q2 = [row for row in wb["Q2"].values if row[0] is not None]
+    assert any(row[:2] == ("email", "first_name") for row in q2)
+
+
+def test_xlsx_never_stores_formulas(db, r, poll, tmp_path):
+    from openpyxl import load_workbook
+    sid = store.start_session(db, r, poll, "CS101")
+    for _ in range(3):
+        store.next_question(db, r, sid)  # up to question 4, the free-response one
+    store.submit_answer(r, sid, qid(db, 4), "0@gmail.com", "=HYPERLINK(\"http://x\",\"hi\")", 5)
+    store.end_session(db, r, sid)
+    path = tmp_path / "f.xlsx"
+    stats.write_xlsx(stats.session_summary(db, sid), path)
+    cells = [c for ws in load_workbook(path) for row in ws.iter_rows() for c in row if c.value]
+    assert not any(c.data_type == "f" for c in cells)
+    assert any(c.value == '=HYPERLINK("http://x","hi")' for c in cells)
+
+
+def test_cli_export_xlsx_only(db_path, db, r, poll, tmp_path):
+    sid = run_session(db, r, poll)
+    db.close()
+
+    def cli(*args):
+        return subprocess.run([sys.executable, str(ROOT / "pollan.py"), "--db", str(db_path), *args],
+                              capture_output=True, text=True, cwd=ROOT)
+
+    out = cli("export", str(sid), "--out-dir", str(tmp_path), "--xlsx")
+    assert out.returncode == 0
+    assert (tmp_path / f"session_{sid}.xlsx").exists()
+    assert not (tmp_path / f"session_{sid}.csv").exists()
+
+
+def test_xlsx_session_with_nothing_asked(db, r, poll, tmp_path):
+    from openpyxl import load_workbook
+    sid = store.start_session(db, r, poll, "CS101")
+    store.end_session(db, r, sid)
+    path = tmp_path / "e.xlsx"
+    stats.write_xlsx(stats.session_summary(db, sid), path)
+    assert load_workbook(path).sheetnames[:3] == ["Summary", "Results", "Attendance"]
+
+
+def test_csv_neutralises_formulas(db, r, poll, tmp_path):
+    sid = store.start_session(db, r, poll, "CS101")
+    for _ in range(3):
+        store.next_question(db, r, sid)
+    evil = ['=HYPERLINK("http://x","hi")', "+1", "-5", "@SUM(A1)"]
+    for i, text in enumerate(evil):
+        store.submit_answer(r, sid, qid(db, 4), f"{i}@gmail.com", text, 5)
+    store.end_session(db, r, sid)
+    summary = stats.session_summary(db, sid)
+    rows = list(csv.DictReader(stats.csv_text(summary, "results").splitlines()))
+    by_email = {row["email"]: row["Q4"] for row in rows}
+    assert [by_email[f"{i}@gmail.com"] for i in range(4)] == ["'" + t for t in evil]
+    assert all(row["score (of 3)"].isdigit() for row in rows)  # numbers are not prefixed
