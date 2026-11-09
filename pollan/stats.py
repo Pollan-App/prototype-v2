@@ -5,12 +5,33 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .store import tally
+
 
 def _is_correct(question, submission):
     """True/False for graded questions, None when the question is not graded (frq, or nothing marked correct)."""
-    if question["type"] != "mcq" or not question["correct"]:
+    kind, correct = question["type"], question["correct"]
+    if kind == "frq" or not correct:
         return None
-    return set(json.loads(submission)) == set(question["correct"])
+    picks = json.loads(submission)
+    if kind == "mcq":
+        return picks[0] in correct  # any of the marked options earns full credit
+    if kind == "msq":
+        return set(picks) == set(correct)
+    return picks == correct  # slider: the exact value; order: the exact order
+
+
+def _answer_text(question, submission):
+    """A submission as readable text for the exports."""
+    kind = question["type"]
+    if kind == "frq":
+        return submission
+    picks = json.loads(submission)
+    if kind == "slider":
+        return str(picks[0])
+    if kind == "order":
+        return " > ".join(question["options"][i] for i in picks)
+    return "; ".join(question["options"][i] for i in picks)
 
 
 def session_summary(db, sid):
@@ -39,18 +60,13 @@ def session_summary(db, sid):
 
     for q in questions:
         given = by_question[q["question_id"]]
-        q["graded"] = q["type"] == "mcq" and bool(q["correct"])
+        q["graded"] = q["type"] != "frq" and bool(q["correct"])
         q["n_answered"] = len(given)
-        q["counts"] = None
-        q["responses"] = None
-        if q["type"] == "mcq":
-            counts = [0] * len(q["options"])
-            for a in given.values():
-                for i in json.loads(a["submission"]):
-                    counts[i] += 1
-            q["counts"] = counts
-        else:
+        q["labels"] = q["counts"] = q["good"] = q["responses"] = None
+        if q["type"] == "frq":
             q["responses"] = [(email, a["submission"]) for email, a in sorted(given.items())]
+        else:
+            q.update(tally(q, q["correct"], [json.loads(a["submission"]) for a in given.values()]))
 
     students = []
     fp_users = defaultdict(set)
@@ -66,9 +82,7 @@ def session_summary(db, sid):
                 fp_users[a["fingerprint"]].add(m["email"])
             if _is_correct(q, a["submission"]):
                 score += 1
-            texts[q["question_id"]] = (
-                "; ".join(q["options"][i] for i in json.loads(a["submission"]))
-                if q["type"] == "mcq" else a["submission"])
+            texts[q["question_id"]] = _answer_text(q, a["submission"])
         students.append({"email": m["email"], "first_name": m["first_name"], "last_name": m["last_name"],
                          "name": f"{m['first_name']} {m['last_name']}",
                          "answered": answered, "score": score, "fingerprints": dict(fps), "answers": texts})
@@ -231,16 +245,16 @@ def write_xlsx(summary, target):
         ws.set_row(0, 30)
         put(ws, 1, 0, f"{q['n_answered']} answers" + ("" if q["graded"] else "; not scored"))
         row = 3
-        if q["type"] == "mcq":
+        if q["labels"] is not None:
             for c, name in enumerate(["option", "count", "correct"]):
                 put(ws, row, c, name, head)
-            for i, opt in enumerate(q["options"]):
-                is_good = bool(q["correct"]) and i in q["correct"]
+            for i, opt in enumerate(q["labels"]):
+                is_good = q["graded"] and i in q["good"]
                 fmt = good if is_good else None
                 put(ws, row + 1 + i, 0, opt, fmt)
                 put(ws, row + 1 + i, 1, q["counts"][i], fmt)
                 put(ws, row + 1 + i, 2, "yes" if is_good else "", fmt)
-            row += len(q["options"]) + 2
+            row += len(q["labels"]) + 2
         answered = [[s["email"], s["first_name"], s["last_name"], s["answers"][q["question_id"]]]
                     for s in students if q["question_id"] in s["answers"]]
         table(ws, ["email", "first_name", "last_name", "answer"], answered, top=row)

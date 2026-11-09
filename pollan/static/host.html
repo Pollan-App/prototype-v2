@@ -54,12 +54,22 @@
     }
 
     // ---- a running session: live view ----
-    function bars(live) {
-      const q = live.question, biggest = Math.max(1, ...live.counts);
-      return h('div', { class: 'bars' }, q.options.map((opt, i) => h('div', { class: 'bar-row' },
-        h('div', { class: 'bar-label' }, h('span', {}, opt), h('strong', {}, live.counts[i])),
-        h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill' + (live.correct.includes(i) ? ' correct' : ''),
-          style: `width:${(live.counts[i] / biggest) * 100}%` })))));
+    // Few answer choices: horizontal bars. Many (a slider, a long list): a histogram with the axes flipped.
+    function chart(labels, counts, good, scale, markCorrect = false) {
+      const biggest = Math.max(1, ...counts);
+      if (labels.length > 6) {
+        const step = Math.ceil(labels.length / 12);  // thin out the labels so they stay readable
+        return h('div', { class: 'hist' }, labels.map((label, i) => h('div', { class: 'hist-col', title: `${label}: ${counts[i]}` },
+          h('div', { class: 'hist-count' }, counts[i] || ''),
+          h('div', { class: 'hist-bar-wrap' }, h('div', { class: 'hist-bar' + (good.includes(i) ? ' correct' : ''),
+            style: `height:${(counts[i] / biggest) * 100}%` })),
+          h('div', { class: 'hist-label' }, i % step === 0 ? label : ''))));
+      }
+      return h('div', { class: 'bars' }, labels.map((opt, i) => h('div', { class: 'bar-row' },
+        h('div', { class: 'bar-label' }, h('span', { class: markCorrect && good.includes(i) ? 'good' : '' },
+          opt + (markCorrect && good.includes(i) ? '  (correct)' : '')), h('strong', {}, counts[i])),
+        h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill' + (good.includes(i) ? ' correct' : ''),
+          style: `width:${(counts[i] / scale) * 100}%` })))));
     }
 
     function renderLive(view) {
@@ -68,10 +78,10 @@
       if (!live) body.push(h('p', { class: 'muted' }, 'Moving to the next question…'));
       else {
         const q = live.question;
-        body.push(h('div', { class: 'muted' }, `Question ${q.position} of ${s.n_questions}`),
+        body.push(h('div', { class: 'qhead' }, h('span', { class: 'muted' }, `Question ${q.position} of ${s.n_questions}`), tagPill(q.type)),
           h('div', { class: 'big' }, q.prompt),
           h('p', { class: 'muted' }, `answered ${live.answered} / ${live.total} group members`));
-        body.push(live.counts ? bars(live)
+        body.push(live.counts ? chart(live.labels, live.counts, live.good, Math.max(1, ...live.counts))
           : h('div', {}, h('h2', {}, 'Latest responses'), live.responses.map(([email, text]) =>
             h('p', {}, h('span', { class: 'muted' }, email.split('@')[0] + ': '), text))));
       }
@@ -100,14 +110,9 @@
       const s = await auth.api(`/api/host/sessions/${openSid}/summary`);
       const sess = s.session;
       const questions = s.questions.map(q => h('div', { class: 'card' },
-        h('h2', {}, `Q${q.position}. ${q.prompt}`), h('div', { class: 'muted' }, `${q.n_answered} answers`),
-        q.counts ? h('div', { class: 'bars' }, q.options.map((opt, i) => {
-          const good = q.correct && q.correct.includes(i);
-          return h('div', { class: 'bar-row' }, h('div', { class: 'bar-label' },
-            h('span', { class: good ? 'good' : '' }, opt + (good ? '  (correct)' : '')), h('strong', {}, q.counts[i])),
-            h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill' + (good ? ' correct' : ''),
-              style: `width:${q.n_answered ? (q.counts[i] / q.n_answered) * 100 : 0}%` })));
-        }), !q.graded ? h('p', { class: 'muted' }, 'No correct answer marked: not scored.') : '')
+        h('h2', {}, `Q${q.position}. ${q.prompt} `, tagPill(q.type)), h('div', { class: 'muted' }, `${q.n_answered} answers`),
+        q.counts ? [chart(q.labels, q.counts, q.graded ? q.good : [], q.n_answered || 1, true),
+          !q.graded ? h('p', { class: 'muted' }, 'No correct answer marked: not scored.') : '']
           : h('div', {}, q.responses.map(([email, text]) => h('p', {}, h('span', { class: 'muted' }, email.split('@')[0] + ': '), text)))));
       const students = h('div', { class: 'scroll' }, h('table', {},
         h('thead', {}, h('tr', {}, ['student', 'email', `score (of ${s.graded_total})`, 'answered', 'fingerprints'].map(x => h('th', {}, x)))),
@@ -123,7 +128,7 @@
             h('button', { onclick: () => download('results') }, 'Export results (CSV)'),
             h('button', { onclick: () => download('attendance') }, 'Export attendance (CSV)'),
             h('button', { onclick: () => download('xlsx') }, 'Export workbook (Excel)'))),
-        questions,
+        ...questions,
         h('div', { class: 'card' }, h('h2', {}, 'Students'), students),
         h('div', { class: 'card' }, h('h2', {}, 'Fingerprint collisions'),
           h('p', { class: 'muted' }, 'The same fingerprint seen under two different users.'),

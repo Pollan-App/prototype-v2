@@ -18,9 +18,9 @@ CREATE TABLE IF NOT EXISTS questions (
     poll_id     INTEGER NOT NULL REFERENCES polls(poll_id) ON DELETE CASCADE,
     position    INTEGER NOT NULL,
     prompt      TEXT NOT NULL,
-    type        TEXT NOT NULL CHECK (type IN ('mcq', 'frq')),
-    answers     TEXT NOT NULL CHECK (json_valid(answers)),   -- mcq: ["A","B","C","D"], frq: []
-    correct     TEXT CHECK (json_valid(correct)),            -- mcq: [0] ([] = ungraded), frq: NULL
+    type        TEXT NOT NULL CHECK (type IN ('mcq', 'msq', 'frq', 'slider', 'order')),
+    answers     TEXT NOT NULL CHECK (json_valid(answers)),   -- mcq/msq: ["A","B"], slider: [min, max], order: items in correct order, frq: []
+    correct     TEXT CHECK (json_valid(correct)),            -- mcq/msq: [0] ([] = ungraded), slider: [value], order: [0,1,..], frq: NULL
     CHECK (type = 'frq' OR correct IS NOT NULL),
     UNIQUE (poll_id, position)
 );
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS answers (
     session_id  INTEGER NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
     question_id INTEGER NOT NULL REFERENCES questions(question_id),
     user_email  TEXT NOT NULL REFERENCES users(email),
-    submission  TEXT NOT NULL,                     -- mcq: JSON list of chosen option indexes; frq: the raw text
+    submission  TEXT NOT NULL,                     -- mcq/msq: JSON list of chosen option indexes; slider: [value]; order: JSON list of item indexes in the student's order; frq: the raw text
     timestamp   TEXT NOT NULL,
     fingerprint TEXT,                              -- demo: random "1".."100"
     PRIMARY KEY (session_id, question_id, user_email)   -- last write wins via upsert

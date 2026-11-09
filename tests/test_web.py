@@ -49,6 +49,14 @@ def test_pages_and_static(client):
     assert client.get("/static/common.js").status_code == 200
 
 
+def test_pages_are_never_served_from_a_stale_browser_cache(client):
+    for path in ("/", "/host", "/static/common.js", "/static/style.css"):
+        res = client.get(path)
+        assert res.headers["cache-control"] == "no-cache", path
+    etag = client.get("/static/common.js").headers["etag"]  # static files revalidate with a cheap 304
+    assert client.get("/static/common.js", headers={"If-None-Match": etag}).status_code == 304
+
+
 def test_login(client):
     assert client.post("/api/login", json={"email": "0@gmail.com", "password": "nope"}).status_code == 401
     assert client.post("/api/login", json={"email": "nobody@gmail.com", "password": "0"}).status_code == 401
@@ -69,7 +77,7 @@ def test_host_endpoints_need_a_host(client):
 def test_overview_and_start(client):
     headers, _ = login(client, *HOST)
     ov = client.get("/api/host/overview", headers=headers).json()
-    assert [p["title"] for p in ov["polls"]] == ["Test question"] and ov["polls"][0]["questions"] == 5
+    assert [p["title"] for p in ov["polls"]] == ["Test question"] and ov["polls"][0]["questions"] == 8
     assert {g["group_name"]: g["size"] for g in ov["groups"]} == {"CS101": 5, "CS492": 50}
     sid = start(client, headers)
     assert client.get("/api/host/overview", headers=headers).json()["sessions"][0]["status"] == "running"
@@ -156,7 +164,7 @@ def test_free_response_over_the_socket(client):
     host, _ = login(client, *HOST)
     _, token = student(client, 0)
     sid = start(client, host)
-    for _ in range(3):
+    for _ in range(4):
         client.post(f"/api/host/sessions/{sid}/next", headers=host)
     with client.websocket_connect(f"/ws/student?token={token}") as ws:
         q = ws.receive_json()["question"]
@@ -253,7 +261,7 @@ def test_simulator_follows_the_host(client, db_path, r):
                                              tick=0.02)
     t = threading.Thread(target=run)
     t.start()
-    for _ in range(5):  # the host moves through all five questions
+    for _ in range(8):  # the host moves through all eight questions
         time.sleep(0.8)
         client.post(f"/api/host/sessions/{sid}/next", headers=host)
     t.join(10)
