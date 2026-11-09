@@ -20,21 +20,22 @@ def test_summary_scores_absentees_and_collisions(db, r, poll):
     sid = store.start_session(db, r, poll, "CS101")
     finish(db, r, sid, {
         1: {"0@gmail.com": ([0], 10), "1@gmail.com": ([1], 10), "2@gmail.com": ([0], 30)},
-        2: {"0@gmail.com": ([1], 10), "1@gmail.com": ([1], 11)},
-        3: {"0@gmail.com": ([0], 10)},
-        4: {"0@gmail.com": ("Ada", 10)},
-    })
+        2: {"0@gmail.com": ([3], 10), "1@gmail.com": ([1], 11)},  # #mcq_1: either marked option is right
+        3: {"0@gmail.com": ([1, 3], 10)},
+        4: {"0@gmail.com": ([0], 10)},
+        5: {"0@gmail.com": ("Ada", 10)},
+    }, end_early_after=5)
     s = stats.session_summary(db, sid)
-    assert s["graded_total"] == 3 and s["present"] == 3 and s["total"] == 5
+    assert s["graded_total"] == 4 and s["present"] == 3 and s["total"] == 5
     assert sorted(a["email"] for a in s["absent"]) == ["3@gmail.com", "4@gmail.com"]
     scores = {st["email"]: st["score"] for st in s["students"]}
-    assert scores["0@gmail.com"] == 3 and scores["1@gmail.com"] == 1 and scores["2@gmail.com"] == 1
+    assert scores["0@gmail.com"] == 4 and scores["1@gmail.com"] == 1 and scores["2@gmail.com"] == 1
     q1 = s["questions"][0]
     assert q1["counts"] == [2, 1, 0, 0] and q1["n_answered"] == 3
-    assert s["questions"][3]["responses"] == [("0@gmail.com", "Ada")]
+    assert s["questions"][4]["responses"] == [("0@gmail.com", "Ada")]
     assert s["collisions"] == {"10": ["0@gmail.com", "1@gmail.com"]}  # 11 and 30 are single-user
     zero = next(st for st in s["students"] if st["email"] == "0@gmail.com")
-    assert zero["fingerprints"] == {"10": 4}
+    assert zero["fingerprints"] == {"10": 5}
 
 
 def test_ungraded_mcq_and_early_end(db, r):
@@ -55,13 +56,14 @@ def qid_of(db, prompt):
 def test_csv_export(db, r, poll, tmp_path):
     sid = store.start_session(db, r, poll, "CS101")
     finish(db, r, sid, {1: {"0@gmail.com": ([0], 1)}, 2: {"0@gmail.com": ([1], 1)},
-                        3: {}, 4: {"0@gmail.com": ("Ada", 1)}})
+                        3: {}, 4: {"0@gmail.com": ([0], 1)}, 5: {"0@gmail.com": ("Ada", 1)}},
+           end_early_after=5)
     path = stats.export_csv(stats.session_summary(db, sid), tmp_path / "out" / "s.csv")
     rows = list(csv.reader(path.open()))
-    assert rows[0] == ["email", "first_name", "last_name", "Q1", "Q2", "Q3", "Q4", "Q5", "score (of 3)"]
+    assert rows[0] == ["email", "first_name", "last_name", "Q1", "Q2", "Q3", "Q4", "Q5", "score (of 4)"]
     assert len(rows) == 1 + 5
     row = next(x for x in rows if x[0] == "0@gmail.com")
-    assert row[3:] == ["A", "4", "", "Ada", "", "2"]  # Q5 has no correct answer: not scored
+    assert row[3:] == ["A", "4", "", "yes", "Ada", "3"]
     absent = next(x for x in rows if x[0] == "4@gmail.com")
     assert absent[3:] == ["", "", "", "", "", "0"]
 
@@ -96,3 +98,35 @@ def test_frq_answers_use_the_word_list():
     simu = sim.Simulator(["a@x"], [], 1, rng=random.Random(3))
     text = simu._pick({"type": "frq", "options": []})
     assert text and all(w in sim.WORDS for w in text.split())
+
+
+def test_grading_every_question_type(db, r, poll):
+    sid = store.start_session(db, r, poll, "CS101")
+    finish(db, r, sid, {
+        1: {"0@gmail.com": ([0], 1), "1@gmail.com": ([1], 2)},
+        2: {"0@gmail.com": ([1], 1), "1@gmail.com": ([3], 2), "2@gmail.com": ([0], 3)},  # #mcq_1: 1 or 3 is right
+        3: {"0@gmail.com": ([1, 3], 1), "1@gmail.com": ([1], 2)},  # #mcq_m: all of them or nothing
+        4: {}, 5: {}, 6: {},  # opened but unanswered
+        7: {"0@gmail.com": ([21], 1), "1@gmail.com": ([20], 2)},
+        8: {"0@gmail.com": ([0, 1, 2, 3], 1), "1@gmail.com": ([1, 0, 2, 3], 2)},
+    })
+    s = stats.session_summary(db, sid)
+    score = {st["email"]: st["score"] for st in s["students"]}
+    assert score["0@gmail.com"] == 5 and score["1@gmail.com"] == 1 and score["2@gmail.com"] == 0
+    q2, q7, q8 = s["questions"][1], s["questions"][6], s["questions"][7]
+    assert q2["counts"] == [1, 1, 0, 1] and q2["good"] == [1, 3]
+    assert q7["counts"][21] == 1 and q7["good"] == [21]
+    assert q8["counts"] == [1, 1] and q8["labels"] == ["Correct order", "Other order"]
+    zero = next(st for st in s["students"] if st["email"] == "0@gmail.com")
+    one = next(st for st in s["students"] if st["email"] == "1@gmail.com")
+    assert zero["answers"][q7["question_id"]] == "21"
+    assert one["answers"][q8["question_id"]].startswith("$\\mathbb{O}(\\log{n})$ > $\\mathbb{O}(1)$")
+
+
+def test_simulator_answers_every_type_validly(db, r, poll):
+    sid = store.start_session(db, r, poll, "CS101")
+    simu = sim.Simulator([f"{i}@gmail.com" for i in range(5)], [], 5, rng=random.Random(4), rate=1.0, window=0.5)
+    for position in range(1, 9):
+        simu.open_question(r, sid, 0.0)
+        assert {sim.deliver(r, sid, e) for e in simu.due(10.0)} == {store.OK}, position
+        store.next_question(db, r, sid) if position < 8 else None

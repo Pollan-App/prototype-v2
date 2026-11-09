@@ -13,6 +13,12 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+// The Obsidian-style pill shown on every question, so people know how to answer it.
+const TYPE_TAGS = { mcq: '#choose-one', msq: '#choose-all', frq: '#free-response', slider: '#slider', order: '#ordering' };
+function tagPill(type) {
+  return h('span', { class: 'tag' }, TYPE_TAGS[type] || '#' + type);
+}
+
 function fmtTime(iso) {
   return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 }

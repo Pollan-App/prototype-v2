@@ -9,6 +9,7 @@ Redis keys (all per session):
 """
 import json
 import logging
+import random
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -161,8 +162,16 @@ def open_question(db, r, sid, qid):
     # what students receive: never the correct answers
     payload = {"question_id": qid, "position": q["position"], "type": q["type"],
                "prompt": q["prompt"], "options": json.loads(q["answers"])}
-    r.hset(k_state(sid), mapping={"status": "running", "current_question_id": qid,
-                                  "opened_at": ts, "question": json.dumps(payload)})
+    if q["type"] == "order":
+        # the items are stored in the correct order; students get them shuffled, each with its stored index
+        ids = list(range(len(payload["options"])))
+        while ids == sorted(ids):
+            random.shuffle(ids)
+        payload["ids"] = ids
+        payload["options"] = [payload["options"][i] for i in ids]
+    # "correct" sits beside the student payload, in the host-only part of the state
+    r.hset(k_state(sid), mapping={"status": "running", "current_question_id": qid, "opened_at": ts,
+                                  "question": json.dumps(payload), "correct": q["correct"] or "[]"})
     r.publish(k_events(sid), json.dumps({"event": "question_changed", "question_id": qid}))
 
 
@@ -227,22 +236,65 @@ def get_current_question(r, sid, email):
     return json.loads(state["question"])
 
 
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def _normalise(question, submission):
-    """The stored form of a submission, or None if it is invalid for the question."""
-    if question["type"] == "mcq":
-        picks = [submission] if isinstance(submission, int) else submission
-        if not isinstance(picks, (list, tuple)) or not picks:
+    """The stored form of a submission, or None if it is invalid for the question.
+
+    Everything except free response is stored as a JSON list: mcq [i], msq [i, j, ...], slider [value],
+    order [item index, ...] in the student's order.
+    """
+    kind = question["type"]
+    if kind == "frq":
+        if not isinstance(submission, str):
             return None
-        if any(isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < len(question["options"])
-               for p in picks):
+        text = submission.strip()
+        if not text or len(text) > config.FRQ_MAX_CHARS:
+            return None
+        return text
+    picks = [submission] if _is_int(submission) else submission
+    if not isinstance(picks, (list, tuple)) or not picks or not all(_is_int(p) for p in picks):
+        return None
+    if kind in ("mcq", "msq"):
+        if not all(0 <= p < len(question["options"]) for p in picks):
+            return None
+        if kind == "mcq" and len(set(picks)) != 1:
             return None
         return json.dumps(sorted(set(picks)))
-    if not isinstance(submission, str):
-        return None
-    text = submission.strip()
-    if not text or len(text) > config.FRQ_MAX_CHARS:
-        return None
-    return text
+    if kind == "slider":
+        lo, hi = question["options"]
+        return json.dumps(list(picks)) if len(picks) == 1 and lo <= picks[0] <= hi else None
+    if kind == "order":
+        return json.dumps(list(picks)) if sorted(picks) == sorted(question["ids"]) else None
+    return None
+
+
+def tally(question, correct, submissions):
+    """The bars for a choice-type question: {"labels", "counts", "good"} (good = indexes of the right bars).
+
+    `submissions` are the decoded JSON lists. mcq/msq: one bar per option; slider: one bar per value from
+    min to max; order: two bars (right order / other order). None for free response.
+    """
+    kind = question["type"]
+    if kind in ("mcq", "msq"):
+        labels, counts = list(question["options"]), [0] * len(question["options"])
+        for sub in submissions:
+            for i in sub:
+                counts[i] += 1
+        return {"labels": labels, "counts": counts, "good": list(correct)}
+    if kind == "slider":
+        lo, hi = question["options"]
+        counts = [0] * (hi - lo + 1)
+        for sub in submissions:
+            counts[sub[0] - lo] += 1
+        return {"labels": [str(v) for v in range(lo, hi + 1)], "counts": counts, "good": [correct[0] - lo]}
+    if kind == "order":
+        right = sum(1 for sub in submissions if list(sub) == list(correct))
+        return {"labels": ["Correct order", "Other order"], "counts": [right, len(submissions) - right],
+                "good": [0]}
+    return None
 
 
 def submit_answer(r, sid, qid, email, submission, fingerprint=None):
@@ -281,14 +333,12 @@ def live_stats(r, sid, latest=8):
         return None
     question = json.loads(state["question"])
     answers = {email: json.loads(raw) for email, raw in r.hgetall(k_answers(sid, question["question_id"])).items()}
+    correct = json.loads(state.get("correct") or "[]")
     out = {"question": question, "answered": len(answers), "total": r.scard(k_members(sid)),
-           "counts": None, "responses": None}
-    if question["type"] == "mcq":
-        counts = [0] * len(question["options"])
-        for a in answers.values():
-            for i in json.loads(a["s"]):
-                counts[i] += 1
-        out["counts"] = counts
+           "correct": correct, "counts": None, "responses": None}
+    if question["type"] != "frq":
+        bars = tally(question, correct, [json.loads(a["s"]) for a in answers.values()])
+        out.update(bars)
     else:
         newest = sorted(answers.items(), key=lambda kv: kv[1]["ts"], reverse=True)[:latest]
         out["responses"] = [(email, a["s"]) for email, a in newest]

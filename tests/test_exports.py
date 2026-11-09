@@ -165,9 +165,9 @@ def test_xlsx_workbook(db, r, poll, tmp_path):
 def test_xlsx_never_stores_formulas(db, r, poll, tmp_path):
     from openpyxl import load_workbook
     sid = store.start_session(db, r, poll, "CS101")
-    for _ in range(3):
-        store.next_question(db, r, sid)  # up to question 4, the free-response one
-    store.submit_answer(r, sid, qid(db, 4), "0@gmail.com", "=HYPERLINK(\"http://x\",\"hi\")", 5)
+    for _ in range(4):
+        store.next_question(db, r, sid)  # up to question 5, the free-response one
+    store.submit_answer(r, sid, qid(db, 5), "0@gmail.com", "=HYPERLINK(\"http://x\",\"hi\")", 5)
     store.end_session(db, r, sid)
     path = tmp_path / "f.xlsx"
     stats.write_xlsx(stats.session_summary(db, sid), path)
@@ -201,14 +201,14 @@ def test_xlsx_session_with_nothing_asked(db, r, poll, tmp_path):
 
 def test_csv_neutralises_formulas(db, r, poll, tmp_path):
     sid = store.start_session(db, r, poll, "CS101")
-    for _ in range(3):
+    for _ in range(4):
         store.next_question(db, r, sid)
     evil = ['=HYPERLINK("http://x","hi")', "+1", "-5", "@SUM(A1)"]
     for i, text in enumerate(evil):
-        store.submit_answer(r, sid, qid(db, 4), f"{i}@gmail.com", text, 5)
+        store.submit_answer(r, sid, qid(db, 5), f"{i}@gmail.com", text, 5)
     store.end_session(db, r, sid)
     summary = stats.session_summary(db, sid)
     rows = list(csv.DictReader(stats.csv_text(summary, "results").splitlines()))
-    by_email = {row["email"]: row["Q4"] for row in rows}
+    by_email = {row["email"]: row["Q5"] for row in rows}
     assert [by_email[f"{i}@gmail.com"] for i in range(4)] == ["'" + t for t in evil]
-    assert all(row["score (of 3)"].isdigit() for row in rows)  # numbers are not prefixed
+    assert all(row["score (of 4)"].isdigit() for row in rows)  # numbers are not prefixed

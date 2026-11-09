@@ -71,14 +71,33 @@ This is designed to be easily created with Obsidian.
 
 ```
 # Test question                       <- the first heading is the poll's name
-1. What is 2+2?                       <- each numbered item is a question
+1. What is 2+2? #mcq_1                <- each numbered item is a question; a trailing #tag picks its type
 	- [ ] 3                           <- checkbox lines are the options; [x] marks a correct one
 	- [x] 4
-2. What's your name?                  <- no options: free response
-3. No correct answer here             <- options but none marked: shown, never scored
-	- [ ] ok
-	- [ ] ok2
+2. Which are even? #mcq_m
+	- [x] 2
+	- [ ] 3
+	- [x] 4
+3. What's your name? #frq             <- no options: free response
+4. What century are we on? #range     <- three bullets: min, max, correct (whole numbers)
+	- 0
+	- 30
+	- 21
+5. Order these, most to least efficient #order   <- nested numbered items, listed in the CORRECT order
+	1. $O(1)$
+	2. $O(\log n)$
+	3. $O(n)$
 ```
+
+| Tag | Type | Students | Grading |
+|---|---|---|---|
+| `#mcq_1` | `mcq` | pick **one** option | correct if the pick is any option marked `[x]` (several can be right); none marked = not scored |
+| `#mcq_m` | `msq` | pick **all that apply** | correct only if the picks are exactly the `[x]` set |
+| `#frq` | `frq` | type up to 512 characters | never scored |
+| `#range` | `slider` | slide to a whole number from min to max | correct only on the exact value |
+| `#order` | `order` | put the items in order (they arrive shuffled) | correct only for the exact order |
+
+The tag goes at the very end of the question line and is removed from the prompt. Without a tag, checkbox options mean `#mcq_1` (`#mcq_m` if several are marked) and no options mean `#frq`; `#range` and `#order` always need their tag. A tag that does not match the lines under it (for example `#frq` with checkboxes, or `#range` without three numbers) is an error when you upload, naming the line.
 
 ### A session, step by step
 
@@ -131,13 +150,17 @@ session_questions(session_id, question_id, opened_at, closed_at)
 answers(session_id, question_id, user_email, submission, timestamp, fingerprint)
 ```
 
+`questions.type` is one of `mcq`, `msq`, `frq`, `slider`, `order`. A submission is a JSON list of option indexes (`mcq`/`msq`), `[value]` (`slider`), the item indexes in the student's order (`order`), or the raw text (`frq`).
+
+The schema is only created if missing, so a `pollan.db` made before these types existed keeps the old `type` constraint: run `python pollan.py nuke` once, then `demo`.
+
 The full DDL, with constraints, is in [pollan/schema.sql](pollan/schema.sql).
 
 ### Redis keys
 
 | Key | Type | Holds |
 |---|---|---|
-| `session:{id}:state` | hash | status, current question id, the question as students receive it |
+| `session:{id}:state` | hash | status, current question id, the question as students receive it, and `correct` (host-only, never sent to students) |
 | `session:{id}:members` | set | emails allowed to receive questions and answer |
 | `session:{id}:q:{qid}:answers` | hash | email -> answer, timestamp, fingerprint |
 | `session:{id}:dirty` | set | answers changed since the last flush |
@@ -176,7 +199,11 @@ test-data/       PossibleTemplate.md, users.txt (fake users), groups.sql
 - **Live updates ride on Redis pub/sub.** Every change publishes an event; one listener thread turns events into wake-ups for the websocket handlers, which then read the current state. A burst of answers is coalesced into a few pushes, and students are only woken for question changes, not for each other's answers.
 - **Safe flushing.** Changed entries are taken out of the dirty set before they are read, so an answer that arrives mid-flush is flushed on the next round. If the SQLite write fails, the entries go back in the dirty set. The final flush and crash recovery copy every answer in Redis, not just the dirty ones, in case the dirty set was lost.
 - **Crash means force-end.** A session left running is ended on the next `serve` rather than resumed, after saving everything from Redis.
-- **Two question types.** `mcq` has options and a `correct` list; `frq` (free response, no options, up to 512 characters) has no correct answer and is never scored. An `mcq` with nothing marked is shown but not scored.
+- **Five question types.** `mcq` (pick one) and `msq` (pick all that apply) have options and a `correct` list; `frq` (free response, up to 512 characters) has no correct answer and is never scored; `slider` stores `[min, max]` as its options and `[value]` as its answer (at most 100 apart); `order` stores its items in the correct order and `correct` as `[0, 1, ...]`. An `mcq`/`msq` with nothing marked is shown but not scored. The type is chosen by the `#tag` in the poll file, so a question labelled "choose one" can still have several right answers.
+- **Question pills.** Every question shows an Obsidian-style pill (`#choose-one`, `#choose-all`, `#free-response`, `#slider`, `#ordering`) on the student and host pages, so it is clear how to answer.
+- **Accessible inputs.** Sliders have a number box beside them (min on the left, max on the right); order blocks are dragged with a mouse or finger, with up/down buttons as the keyboard and screen-reader route.
+- **Histogram for many choices.** The host sees horizontal bars for up to six answer choices and a column histogram (axes flipped) for more, which is what a slider produces.
+- **Order questions are shuffled at runtime.** When the question opens, the server shuffles the items once (never leaving them solved) and sends each with its stored index; students answer with the list of indexes in their order, which is graded against `[0, 1, ...]`. Everyone sees the same shuffle.
 - **Fingerprints per answer.** Each answer stores a fingerprint, and the report counts them per user. A collision means the same fingerprint under two different users, an estimate rather than proof. The student page computes a stand-in from the browser's properties and a canvas rendering (FingerprintJS itself would be vendored locally, since the router has no internet); two students signed in from the same browser therefore collide, which is an easy way to see the report work. Simulated students get a random number from 1 to 100.
 - **Absent means no answers.** Absentees are the group's members with no answers in the session, using the group as it is now. A later membership change would change an old session's absentee list; a roster snapshot is left for later.
 - **Fake accounts.** `@gmail.com` emails and placeholder passwords, compared as plain text; there is no real hashing, and tokens travel in the websocket URL. Fine for a demo on a private network, not beyond it.
@@ -192,7 +219,7 @@ This is a rough demo of the database side, not a finished or secure product.
 - **Can lose about a second of answers.** On a crash or power cut, Redis with AOF `everysec` can lose roughly the last second. Sessions left running are force-ended on the next `serve` or `recover`, not resumed.
 - **Absentees use the current roster.** Changing a group's members changes the absentee list of old sessions.
 - **One host, one machine.** No several hosts at once, and `init`, `close` and `nuke` only manage a Redis server on this machine.
-- **Limited content.** No media on questions, no LaTeX rendering (stored as raw text), and free-response answers are never graded.
+- **Limited content.** No media on questions, no LaTeX rendering (stored as raw text), and free-response answers are never graded. Slider and order questions are all-or-nothing: no partial credit for being close.
 - **`nuke` is irreversible.** It deletes the SQLite file and all Redis data with no backup. CSVs already in `exports/` are kept.
 - **Tests are not exhaustive.** They use `fakeredis`, so real-Redis behaviour is only covered by the one `init`/`close` test.
 
@@ -207,5 +234,5 @@ Ideas for new versions:
 - [ ] Media on questions and LaTeX rendering.
 - [ ] Grading of free-response answers.
 - [ ] Polls that don't need a group.
-- [ ] More variety in question types
+- [ ] Even more question types (matching, image answers)
 - [ ] An Obsidian plugin to quickly make the polls and options for them

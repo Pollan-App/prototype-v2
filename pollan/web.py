@@ -189,7 +189,7 @@ def create_app(db_path, r, flush_interval=None):
             return {"session_id": store.start_session(db, r, poll["title"], group)}
 
     def host_view(sid):
-        """Everything the host's live screen shows, read from Redis (plus the correct answers from SQLite)."""
+        """Everything the host's live screen shows, read from Redis."""
         with dbc() as db:
             sess = db.execute(
                 "SELECT s.session_id, s.group_name, s.status, p.title, "
@@ -199,12 +199,7 @@ def create_app(db_path, r, flush_interval=None):
                 raise HTTPException(404, f"no session {sid}")
             view = {"session": dict(sess), "live": None}
             if sess["status"] == "running":
-                live = store.live_stats(r, sid)
-                if live:
-                    row = db.execute("SELECT correct FROM questions WHERE question_id = ?",
-                                     (live["question"]["question_id"],)).fetchone()
-                    live["correct"] = json.loads(row["correct"]) if row["correct"] else []
-                view["live"] = live
+                view["live"] = store.live_stats(r, sid)
             return view
 
     @api("host")
@@ -300,7 +295,7 @@ def create_app(db_path, r, flush_interval=None):
             if q is None:  # not a member, or between two questions
                 return {"type": "waiting"}
             mine = store.my_answer(r, self.sid, q["question_id"], self.email)
-            if mine is not None and q["type"] == "mcq":
+            if mine is not None and q["type"] != "frq":
                 mine = json.loads(mine)
             return {"type": "question", "session_id": self.sid, "question": q, "my_answer": mine}
 
@@ -350,9 +345,19 @@ def create_app(db_path, r, flush_interval=None):
 
     # --- wiring --------------------------------------------------------------------------
 
+    # Browsers cache files without Cache-Control by guessing, so after an update a page can run against a stale
+    # common.js. "no-cache" means: always ask the server (static files answer with a cheap 304 when nothing changed).
+    NO_CACHE = {"Cache-Control": "no-cache"}
+
+    class Static(StaticFiles):
+        def file_response(self, *args, **kwargs):
+            response = super().file_response(*args, **kwargs)
+            response.headers.update(NO_CACHE)
+            return response
+
     def page(name):
         async def serve(request):
-            return FileResponse(STATIC / name)
+            return FileResponse(STATIC / name, headers=NO_CACHE)
         return serve
 
     async def on_error(request, exc):
@@ -388,7 +393,7 @@ def create_app(db_path, r, flush_interval=None):
             Route(host + "/export/{kind}", export),
             WebSocketRoute("/ws/host/{sid:int}", host_ws),
             WebSocketRoute("/ws/student", student_ws),
-            Mount("/static", StaticFiles(directory=STATIC)),
+            Mount("/static", Static(directory=STATIC)),
         ],
         exception_handlers={store.PollanError: on_error, HTTPException: on_http_error},
         lifespan=lifespan,

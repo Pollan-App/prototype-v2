@@ -53,3 +53,40 @@ tr.click { cursor: pointer; } tr.click:hover { background: #232738; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0.6rem 0; }
 .chip { min-width: 2.2rem; text-align: center; padding: 0.3rem 0.4rem; border-radius: 6px; background: #454a5c; color: #111; font-size: 0.85rem; }
 .chip.on { background: var(--good); }
+
+/* the question-type pill, in the style of an Obsidian tag */
+.tag {
+  display: inline-block; padding: 0.05rem 0.65rem; border-radius: 999px; font-size: 0.85rem; font-weight: 500;
+  background: rgba(139, 108, 239, 0.18); color: #b9a6ff; border: 1px solid rgba(139, 108, 239, 0.35);
+  vertical-align: middle; white-space: nowrap;
+}
+.qhead { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+
+/* student: slider (min on the left, max on the right) */
+.slider-row { display: flex; align-items: center; gap: 0.8rem; margin-top: 1rem; }
+.slider-row input[type=range] { flex: 1; width: auto; min-width: 0; padding: 0; }
+.slider-row .end { font-variant-numeric: tabular-nums; min-width: 2ch; }
+.slider-type { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; }
+.slider-type label { margin: 0; }
+.slider-type input { width: 7rem; }
+.slider-type input.invalid { border-color: var(--bad); }
+
+/* student: draggable order blocks (buttons are the secondary way to move them) */
+.blocks { margin-top: 0.6rem; }
+.block {
+  display: flex; align-items: center; gap: 0.7rem; margin: 0.5rem 0; padding: 0.8rem 1rem; background: var(--bg);
+  border: 2px solid var(--line); border-radius: 8px; cursor: grab; touch-action: none; user-select: none;
+}
+.block.dragging { border-color: var(--accent); background: #1d2a44; cursor: grabbing; box-shadow: 0 6px 18px rgba(0,0,0,0.4); }
+.block .grip { color: var(--muted); font-size: 1.2rem; line-height: 1; }
+.block .text { flex: 1; }
+.block button { padding: 0.35rem 0.7rem; cursor: pointer; }
+
+/* host: histogram (columns) for questions with many answer choices */
+.hist { display: flex; align-items: stretch; gap: 3px; margin-top: 0.8rem; }
+.hist-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.hist-count { height: 1.3em; font-size: 0.85rem; color: var(--muted); }
+.hist-bar-wrap { width: 100%; height: 180px; display: flex; align-items: flex-end; background: var(--bg); border-radius: 4px; }
+.hist-bar { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; transition: height 0.25s; }
+.hist-bar.correct { background: var(--good); }
+.hist-label { width: 100%; margin-top: 0.3rem; font-size: 0.8rem; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

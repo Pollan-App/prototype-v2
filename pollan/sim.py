@@ -41,8 +41,20 @@ class Simulator:
         return self.rng.randint(1, 100) if self.rng.random() < 0.05 else self.fingerprints[email]
 
     def _pick(self, question):
-        if question["type"] == "mcq":
+        kind = question["type"]
+        if kind == "mcq":
             return [self.rng.randrange(len(question["options"]))]
+        if kind == "msq":
+            return self.rng.sample(range(len(question["options"])), self.rng.randint(1, len(question["options"])))
+        if kind == "slider":
+            lo, hi = question["options"]
+            return [self.rng.randint(lo, hi)]
+        if kind == "order":
+            ids = list(question["ids"])
+            if self.rng.random() < 0.4:
+                return sorted(ids)  # sometimes right
+            self.rng.shuffle(ids)
+            return ids
         return " ".join(self.rng.sample(WORDS, self.rng.randint(1, 4)))
 
     def open_question(self, r, sid, t0):

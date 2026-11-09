@@ -23,10 +23,13 @@ def qid(db, position):
 
 def test_upload_stores_questions(db, poll):
     rows = db.execute("SELECT type, answers, correct FROM questions ORDER BY position").fetchall()
-    assert [r["type"] for r in rows] == ["mcq", "mcq", "mcq", "frq", "mcq"]
+    assert [r["type"] for r in rows] == ["mcq", "mcq", "msq", "mcq", "frq", "mcq", "slider", "order"]
     assert json.loads(rows[0]["answers"]) == ["A", "B", "C", "D"] and json.loads(rows[0]["correct"]) == [0]
-    assert rows[3]["answers"] == "[]" and rows[3]["correct"] is None
-    assert rows[4]["correct"] == "[]"  # mcq with nothing marked: ungraded, but not NULL
+    assert json.loads(rows[1]["correct"]) == [1, 3]  # #mcq_1 may have several right answers
+    assert rows[4]["answers"] == "[]" and rows[4]["correct"] is None
+    assert rows[5]["correct"] == "[]"  # mcq with nothing marked: ungraded, but not NULL
+    assert json.loads(rows[6]["answers"]) == [0, 30] and json.loads(rows[6]["correct"]) == [21]
+    assert json.loads(rows[7]["correct"]) == [0, 1, 2, 3] and len(json.loads(rows[7]["answers"])) == 4
 
 
 def test_upload_duplicate_title_errors(db, poll):
@@ -98,9 +101,9 @@ def test_wrong_or_old_question_is_closed(db, r, session):
 
 
 def test_frq(db, r, session):
-    for _ in range(3):
+    for _ in range(4):
         store.next_question(db, r, session)
-    q4 = qid(db, 4)
+    q4 = qid(db, 5)
     assert store.submit_answer(r, session, q4, IN, "  Ada  ") == OK
     assert store.submit_answer(r, session, q4, IN, "x" * config.FRQ_MAX_CHARS) == OK
     assert store.submit_answer(r, session, q4, IN, "x" * (config.FRQ_MAX_CHARS + 1)) == INVALID
@@ -124,9 +127,9 @@ def test_live_stats(db, r, session):
 
 
 def test_live_stats_frq_lists_latest(db, r, session):
-    for _ in range(3):
+    for _ in range(4):
         store.next_question(db, r, session)
-    q4 = qid(db, 4)
+    q4 = qid(db, 5)
     store.submit_answer(r, session, q4, "0@gmail.com", "first")
     store.submit_answer(r, session, q4, "1@gmail.com", "second")
     s = store.live_stats(r, session)
@@ -147,7 +150,7 @@ def test_next_question_flushes_and_records_timing(db, r, session):
 
 def test_last_next_ends_session_and_cleans_redis(db, r, session):
     store.submit_answer(r, session, qid(db, 1), IN, [0])
-    results = [store.next_question(db, r, session) for _ in range(5)]
+    results = [store.next_question(db, r, session) for _ in range(8)]
     assert results[-1] is None
     s = db.execute("SELECT * FROM sessions").fetchone()
     assert s["status"] == "ended" and s["end_time"] and s["current_question_id"] is None
@@ -219,3 +222,47 @@ def test_flusher_thread(db_path, db, r, session):
     finally:
         f.stop()
     assert (qid(db, 1), IN) in answers(db, session)
+
+
+# --- the other question types --------------------------------------------------------------
+
+def open_at(db, r, session, position):
+    for _ in range(position - 1):
+        store.next_question(db, r, session)
+    return qid(db, position)
+
+
+def test_mcq_takes_exactly_one_pick_and_msq_several(db, r, session):
+    q1 = qid(db, 1)
+    assert store.submit_answer(r, session, q1, IN, [0, 1]) == INVALID  # #mcq_1: one only
+    assert store.submit_answer(r, session, q1, IN, 2) == OK  # a bare int is accepted too
+    q3 = open_at(db, r, session, 3)
+    assert store.submit_answer(r, session, q3, IN, [1, 3]) == OK  # #mcq_m: several
+
+
+def test_slider_validation_and_tally(db, r, session):
+    q7 = open_at(db, r, session, 7)
+    assert store.get_current_question(r, session, IN)["options"] == [0, 30]
+    for bad in ([31], [-1], [], [1, 2], ["5"], [True], 2.5, "21"):
+        assert store.submit_answer(r, session, q7, IN, bad) == INVALID
+    assert store.submit_answer(r, session, q7, IN, [21]) == OK
+    assert store.submit_answer(r, session, q7, "1@gmail.com", 21) == OK
+    assert store.submit_answer(r, session, q7, "2@gmail.com", [20]) == OK
+    s = store.live_stats(r, session)
+    assert len(s["counts"]) == 31 and s["counts"][21] == 2 and s["counts"][20] == 1
+    assert s["good"] == [21] and s["labels"][21] == "21"
+
+
+def test_order_is_shuffled_and_graded_by_exact_order(db, r, session):
+    q8 = open_at(db, r, session, 8)
+    q = store.get_current_question(r, session, IN)
+    assert sorted(q["ids"]) == [0, 1, 2, 3] and q["ids"] != [0, 1, 2, 3]  # shuffled, never already solved
+    assert "correct" not in q
+    items = ["$\\mathbb{O}(1)$", "$\\mathbb{O}(\\log{n})$", "$\\mathbb{O}(n)$", "$\\mathbb{O}(2^n)$"]
+    assert [items[i] for i in q["ids"]] == q["options"]  # each shown item carries its stored index
+    assert store.submit_answer(r, session, q8, IN, [0, 1, 2]) == INVALID  # not a full permutation
+    assert store.submit_answer(r, session, q8, IN, [0, 0, 1, 2]) == INVALID
+    assert store.submit_answer(r, session, q8, IN, [0, 1, 2, 3]) == OK
+    assert store.submit_answer(r, session, q8, "1@gmail.com", [1, 0, 2, 3]) == OK
+    s = store.live_stats(r, session)
+    assert s["counts"] == [1, 1] and s["good"] == [0]
