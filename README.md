@@ -15,7 +15,7 @@ What the mockup demonstrates:
 - students answering from a phone or laptop browser over a websocket (or simulated students, from the terminal),
 - the host's live view of answer counts,
 - periodic saving from Redis to SQLite, and recovery after a crash or unplug,
-- end-of-session results: counts per option, scores, absentees, fingerprint collisions, and results and attendance CSV exports (for any past session too).
+- end-of-session results: counts per option, scores, absentees, fingerprint collisions, and results and attendance CSV exports and an Excel workbook (for any past session too).
 
 ## Installation and testing
 
@@ -27,7 +27,7 @@ pip install -r requirements.txt
 pytest
 ```
 
-`requirements.txt` lists `redis`, `starlette`, `uvicorn`, `websockets`, `fakeredis`, `httpx` and `pytest`. The 56 tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and is skipped if none is installed.
+`requirements.txt` lists `redis`, `starlette`, `uvicorn`, `websockets`, `xlsxwriter`, `fakeredis`, `httpx`, `openpyxl` (only used by tests, to read the workbook back) and `pytest`. The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and is skipped if none is installed.
 
 ### Commands
 Run them as `python pollan.py <command>`. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).
@@ -42,7 +42,7 @@ Run them as `python pollan.py <command>`. For the demo, run `demo`, or `init`, `
 | `simulate [SESSION_ID] [--users N]` | Plays simulated students in a running session until it ends. |
 | `start "TITLE" --group NAME` | Starts a session from the terminal (the host can also do this in the web app). |
 | `sessions` | Lists every session. |
-| `export SESSION_ID [--results] [--attendance] [--out-dir DIR]` | Writes the CSVs of any session (both unless you pick one) to `exports/`. |
+| `export SESSION_ID [--results] [--attendance] [--xlsx] [--out-dir DIR]` | Writes the CSVs of any session (both unless you pick one) to `exports/`. `--xlsx` writes the Excel workbook instead (on its own, or alongside whichever CSVs you pick). |
 | `recover` | Ends sessions left running by a crash and flushes Redis, without starting the server. |
 | `close [--force]` | Stops the local Redis server. Refuses while a session is running unless you pass `--force`. |
 | `nuke [--yes]` | **Deletes everything** to start from zero: the SQLite file (and its `-wal`/`-shm`), every key in Redis, and `redis-data/`. Asks you to type `nuke` first unless `--yes`. Leaves `exports/` alone. Stop `serve` first. Run `demo` (or `init`, `seed` and `upload`) again afterwards. |
@@ -99,7 +99,9 @@ This is designed to be easily created with Obsidian.
    - **Export results**: one row per group member, one column per question, plus the score (`session_<id>.csv`),
    - **Export attendance**: one row per group member with `present` / `absent` (present = answered at least one question), how many questions they answered out of the questions asked, and the session id, poll, group and start time on every row so several sessions' files can be combined (`session_<id>_attendance.csv`).
 
-   The host's page lists every past session; click one to see its results and download either CSV. `pollan.py export SESSION_ID` writes the same files from the terminal.
+   - **Export workbook**: one Excel file (`session_<id>.xlsx`) with the sheets `Summary`, `Results`, `Attendance` and one sheet per question named `Q1`, `Q2`, ... (the prompt, a count per option with the correct one highlighted, and each student's answer). Every cell is written as plain text or a number, never a formula, so a free-response answer such as `=1+1` stays text. The CSVs get the same protection a different way: text starting with `=`, `+`, `-` or `@` gets a leading apostrophe (which Excel hides), so it can't run as a formula when the file is opened. The side effect is that an answer like `-5` appears as `'-5` in the raw CSV.
+
+   The host's page lists every past session; click one to see its results and download the CSVs or the workbook. `pollan.py export SESSION_ID` writes the same files from the terminal.
 
 ### If the app dies
 
@@ -111,6 +113,7 @@ Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `s
 |---|---|
 | **Python** | `argparse` CLI, the store logic, simulated students, stats. |
 | **Starlette + uvicorn** | The web app: JSON endpoints plus websockets. |
+| **xlsxwriter** | Writes the Excel export (pure Python, no other dependencies). |
 | **Plain HTML/JS** | A student page and a host page in `pollan/static/`, no build step and no outside libraries (the router has no internet). |
 | **Redis** | Live state: the open question, who may answer, the answers themselves, what still needs saving, logins, and the events that drive live updates. |
 | **SQLite** | Permanent storage (foreign keys on, WAL mode). |

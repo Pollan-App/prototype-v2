@@ -87,10 +87,33 @@ def session_summary(db, sid):
     }
 
 
+_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe(value):
+    """Stop spreadsheet programs from running text as a formula (CSV injection).
+
+    Student answers are untrusted: a cell such as =HYPERLINK(...) would be evaluated when the CSV is opened
+    in Excel. Text starting with = + - @ (or a tab/CR) gets a leading apostrophe, which Excel hides on
+    display. Numbers are untouched.
+    """
+    return "'" + value if isinstance(value, str) and value.startswith(_FORMULA_STARTS) else value
+
+
+class _SafeWriter:
+    """A csv.writer that neutralises formula-looking text in every row it writes."""
+
+    def __init__(self, f):
+        self._w = csv.writer(f)
+
+    def writerow(self, row):
+        self._w.writerow([_safe(v) for v in row])
+
+
 def write_results_csv(summary, f):
     """One row per group member, one column per opened question, plus the score."""
     questions = summary["questions"]
-    w = csv.writer(f)
+    w = _SafeWriter(f)
     w.writerow(["email", "first_name", "last_name"] + [f"Q{q['position']}" for q in questions]
                + [f"score (of {summary['graded_total']})"])
     for s in summary["students"]:
@@ -104,7 +127,7 @@ def write_attendance_csv(summary, f):
     Each row repeats the session details so the files of several sessions can be combined.
     """
     sess, asked = summary["session"], len(summary["questions"])
-    w = csv.writer(f)
+    w = _SafeWriter(f)
     w.writerow(["session_id", "poll", "group", "session_start", "email", "first_name", "last_name",
                 "status", "questions_answered", "questions_asked"])
     for s in summary["students"]:
@@ -138,6 +161,99 @@ def export_attendance(summary, path):
     return _export(summary, "attendance", path)
 
 
+def write_xlsx(summary, target):
+    """One workbook: Summary, Results, Attendance, then a sheet per opened question (Q1, Q2, ...).
+
+    `target` is a path or a binary file object. Every text cell goes through write_string, so student
+    input that looks like a formula (=, +, -, @) is stored as plain text and never evaluated.
+    """
+    import xlsxwriter  # imported here so the CSV-only paths never need it
+    sess, questions, students = summary["session"], summary["questions"], summary["students"]
+    wb = xlsxwriter.Workbook(target, {"strings_to_formulas": False, "strings_to_urls": False,
+                                      "in_memory": True})
+    bold = wb.add_format({"bold": True})
+    head = wb.add_format({"bold": True, "bottom": 1})
+    good = wb.add_format({"bg_color": "#C6EFCE"})
+    wrap = wb.add_format({"text_wrap": True, "valign": "top"})
+
+    def put(ws, row, col, value, fmt=None):
+        if value is None or value == "":
+            return
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            ws.write_string(row, col, str(value), fmt)
+        else:
+            ws.write_number(row, col, value, fmt)
+
+    def table(ws, header, rows, top=0, widths=None):
+        for c, name in enumerate(header):
+            put(ws, top, c, name, head)
+        for r, row in enumerate(rows, top + 1):
+            for c, value in enumerate(row):
+                put(ws, r, c, value)
+        for c, w in enumerate(widths or []):
+            ws.set_column(c, c, w)
+        return top + 1 + len(rows)
+
+    ws = wb.add_worksheet("Summary")
+    info = [("Session", sess["session_id"]), ("Poll", sess["title"]), ("Group", sess["group_name"]),
+            ("Status", sess["status"]), ("Start", sess["start_time"]), ("End", sess["end_time"]),
+            ("Questions asked", len(questions)), ("Graded questions", summary["graded_total"]),
+            ("Present", summary["present"]), ("Absent", summary["total"] - summary["present"]),
+            ("Group size", summary["total"])]
+    for r, (label, value) in enumerate(info):
+        put(ws, r, 0, label, bold)
+        put(ws, r, 1, value)
+    ws.set_column(0, 0, 18)
+    ws.set_column(1, 1, 30)
+
+    ws = wb.add_worksheet("Results")
+    table(ws, ["email", "first_name", "last_name"] + [f"Q{q['position']}" for q in questions]
+          + [f"score (of {summary['graded_total']})"],
+          [[s["email"], s["first_name"], s["last_name"]]
+           + [s["answers"].get(q["question_id"], "") for q in questions] + [s["score"]] for s in students],
+          widths=[28, 14, 14] + [18] * len(questions) + [14])
+    ws.freeze_panes(1, 1)
+
+    ws = wb.add_worksheet("Attendance")
+    # the session details live on the Summary sheet, so they are not repeated on every row here
+    table(ws, ["email", "first_name", "last_name", "status", "questions_answered", "questions_asked"],
+          [[s["email"], s["first_name"], s["last_name"], "present" if s["answered"] else "absent",
+            s["answered"], len(questions)] for s in students],
+          widths=[28, 14, 14, 10, 19, 15])
+    ws.freeze_panes(1, 0)
+
+    for q in questions:
+        ws = wb.add_worksheet(f"Q{q['position']}")
+        ws.set_column(0, 0, 28)
+        ws.set_column(1, 3, 18)
+        ws.merge_range(0, 0, 0, 3, "", wrap)
+        ws.write_string(0, 0, q["prompt"], wrap)
+        ws.set_row(0, 30)
+        put(ws, 1, 0, f"{q['n_answered']} answers" + ("" if q["graded"] else "; not scored"))
+        row = 3
+        if q["type"] == "mcq":
+            for c, name in enumerate(["option", "count", "correct"]):
+                put(ws, row, c, name, head)
+            for i, opt in enumerate(q["options"]):
+                is_good = bool(q["correct"]) and i in q["correct"]
+                fmt = good if is_good else None
+                put(ws, row + 1 + i, 0, opt, fmt)
+                put(ws, row + 1 + i, 1, q["counts"][i], fmt)
+                put(ws, row + 1 + i, 2, "yes" if is_good else "", fmt)
+            row += len(q["options"]) + 2
+        answered = [[s["email"], s["first_name"], s["last_name"], s["answers"][q["question_id"]]]
+                    for s in students if q["question_id"] in s["answers"]]
+        table(ws, ["email", "first_name", "last_name", "answer"], answered, top=row)
+        ws.set_column(3, 3, 40)
+    wb.close()
+
+
+def xlsx_bytes(summary):
+    buf = io.BytesIO()
+    write_xlsx(summary, buf)
+    return buf.getvalue()
+
+
 def list_sessions(db):
     """Every session, newest first, with how many of the group's members took part."""
     rows = db.execute(
@@ -148,8 +264,9 @@ def list_sessions(db):
     return [dict(r) for r in rows]
 
 
-def export_session(db, sid, out_dir, results=True, attendance=True):
-    """Write the CSVs of any session (live ones are exported as they stand in SQLite). Returns the paths."""
+def export_session(db, sid, out_dir, results=True, attendance=True, xlsx=False):
+    """Write the CSVs (and optionally the workbook) of any session; live ones are exported as they stand
+    in SQLite. Returns the paths."""
     summary = session_summary(db, sid)
     out_dir = Path(out_dir)
     paths = []
@@ -157,4 +274,8 @@ def export_session(db, sid, out_dir, results=True, attendance=True):
         paths.append(export_csv(summary, out_dir / f"session_{sid}.csv"))
     if attendance:
         paths.append(export_attendance(summary, out_dir / f"session_{sid}_attendance.csv"))
+    if xlsx:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        write_xlsx(summary, out_dir / f"session_{sid}.xlsx")
+        paths.append(out_dir / f"session_{sid}.xlsx")
     return paths

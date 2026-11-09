@@ -236,6 +236,10 @@ def create_app(db_path, r, flush_interval=None):
     @api("host")
     def export(auth, body, request):
         sid, kind = int(request.path_params["sid"]), request.path_params["kind"]
+        if kind == "xlsx":
+            return Response(stats.xlsx_bytes(summary_of(sid)),
+                            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            headers={"Content-Disposition": f'attachment; filename="session_{sid}.xlsx"'})
         if kind not in stats.WRITERS:
             raise HTTPException(404, "unknown export")
         name = f"session_{sid}.csv" if kind == "results" else f"session_{sid}_attendance.csv"
