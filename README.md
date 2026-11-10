@@ -23,11 +23,11 @@ Requirements: Python 3 and a Redis-compatible server (Redis or Valkey).
 
 ```
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # or requirements.txt to just run the app
 pytest
 ```
 
-`requirements.txt` lists `redis`, `starlette`, `uvicorn`, `websockets`, `xlsxwriter`, `fakeredis`, `httpx`, `openpyxl` (only used by tests, to read the workbook back) and `pytest`. The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and is skipped if none is installed.
+`requirements.txt` lists what the app needs (`redis`, `starlette`, `uvicorn`, `websockets`, `xlsxwriter`); `requirements-dev.txt` adds the test tools (`fakeredis`, `httpx`, `openpyxl` to read the workbook back, `pytest`). The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and are skipped if none is installed.
 
 ### Commands
 Run them as `python pollan.py <command>`. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).

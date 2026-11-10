@@ -2,8 +2,4 @@ redis
 starlette
 uvicorn
 websockets
-fakeredis
-httpx
-pytest
 xlsxwriter
-openpyxl
