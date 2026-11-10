@@ -72,15 +72,32 @@ tr.click { cursor: pointer; } tr.click:hover { background: #232738; }
 .slider-type input.invalid { border-color: var(--bad); }
 
 /* student: draggable order blocks (buttons are the secondary way to move them) */
-.blocks { margin-top: 0.6rem; }
+.blocks { margin-top: 0.6rem; position: relative; }
 .block {
-  display: flex; align-items: center; gap: 0.7rem; margin: 0.5rem 0; padding: 0.8rem 1rem; background: var(--bg);
-  border: 2px solid var(--line); border-radius: 8px; cursor: grab; touch-action: none; user-select: none;
+  position: relative; display: flex; align-items: center; gap: 0.7rem; margin: 0.5rem 0; padding: 0.8rem 1rem;
+  background: var(--bg); border: 2px solid var(--line); border-radius: 8px;
+  cursor: grab; touch-action: none; user-select: none;
+  transition: scale 200ms cubic-bezier(.2, .8, .2, 1), opacity 200ms ease, box-shadow 200ms ease,
+              border-color 150ms ease, background-color 200ms ease;
 }
-.block.dragging { border-color: var(--accent); background: #1d2a44; cursor: grabbing; box-shadow: 0 6px 18px rgba(0,0,0,0.4); }
+.block:hover { border-color: var(--muted); }
+.blocks.sorting, .blocks.sorting .block { cursor: grabbing; }
+.blocks.sorting .block:not(.dragging) { scale: 0.97; opacity: 0.7; }
+.block.dragging {
+  z-index: 3; scale: 1.05; border-color: var(--accent); background-color: #1d2a44;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--accent);
+}
+.block.settling { z-index: 3; }
+.block .num { min-width: 1.6rem; }
 .block .grip { color: var(--muted); font-size: 1.2rem; line-height: 1; }
+.block.dragging .grip { color: var(--accent); }
 .block .text { flex: 1; }
 .block button { padding: 0.35rem 0.7rem; cursor: pointer; }
+.slot {
+  position: absolute; left: 0; right: 0; z-index: 0; border: 2px dashed var(--accent); border-radius: 8px;
+  background: rgba(79, 140, 255, 0.06); pointer-events: none; transition: top 220ms cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-reduced-motion: reduce) { .block, .slot { transition: none; } }
 
 /* host: histogram (columns) for questions with many answer choices */
 .hist { display: flex; align-items: stretch; gap: 3px; margin-top: 0.8rem; }
@@ -90,3 +107,27 @@ tr.click { cursor: pointer; } tr.click:hover { background: #232738; }
 .hist-bar { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; transition: height 0.25s; }
 .hist-bar.correct { background: var(--good); }
 .hist-label { width: 100%; margin-top: 0.3rem; font-size: 0.8rem; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* lightweight LaTeX (see renderTex in common.js) */
+.tex { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", "Times New Roman", serif; font-size: 1.08em; white-space: nowrap; }
+.tex-display { display: block; text-align: center; margin: 0.4rem 0; font-size: 1.2em; }
+.tex-var, .tex-it { font-style: italic; }
+.tex-bold { font-weight: 700; }
+.tex-cal { font-style: italic; letter-spacing: 0.05em; }
+.tex-tt { font-family: monospace; }
+.tex-op::after { content: "\2009"; }
+.tex-op { font-style: normal; }
+.tex-big { font-size: 1.4em; line-height: 1; }
+.tex-scripted { display: inline-flex; align-items: flex-start; }
+.tex-sup, .tex-sub { font-size: 0.7em; line-height: 1.1; }
+.tex-scripted > .tex-sup { position: relative; top: -0.4em; }
+.tex-scripted > .tex-sub { position: relative; top: 0.35em; }
+.tex-stack { display: inline-flex; flex-direction: column; }
+.tex-stack > .tex-sup, .tex-stack > .tex-sub { position: static; }
+.tex-stack > .tex-sup { margin-top: -0.4em; }
+.tex-frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; margin: 0 0.15em; }
+.tex-num { border-bottom: 1px solid currentColor; padding: 0 0.2em; }
+.tex-den { padding: 0 0.2em; }
+.tex-sqrt { display: inline-flex; align-items: stretch; }
+.tex-radicand { border-top: 1px solid currentColor; padding: 0 0.15em; margin-top: 0.12em; }
+.tex-index { font-size: 0.6em; align-self: flex-start; }

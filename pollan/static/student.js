@@ -83,50 +83,129 @@ function slider(q, mine) {
   };
 }
 
-// blocks you drag into order; the arrow buttons do the same thing from the keyboard or a screen reader
+// blocks you drag into order; the arrow buttons do the same thing from the keyboard or a screen reader.
+// The held block eases after the pointer and grows; the rest shrink back a little and glide out of its way.
 function orderList(q, mine) {
   let ordered = Array.isArray(mine) ? [...mine] : [...q.ids];
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ease = 'cubic-bezier(.2, .8, .2, 1)';
   const list = h('div', { class: 'blocks' });
+  const slot = h('div', { class: 'slot', 'aria-hidden': 'true' });  // dashed outline where the held block will land
   const label = (id) => q.options[q.ids.indexOf(id)];
-  function draw(focusId, focusDir) {
-    list.replaceChildren(...ordered.map((id, pos) => {
-      const up = h('button', { class: 'secondary', type: 'button', 'aria-label': `Move "${label(id)}" up`, disabled: pos === 0, onclick: () => move(pos, -1) }, '↑');
-      const down = h('button', { class: 'secondary', type: 'button', 'aria-label': `Move "${label(id)}" down`, disabled: pos === ordered.length - 1, onclick: () => move(pos, 1) }, '↓');
-      const block = h('div', { class: 'block', 'data-id': id },
-        h('span', { class: 'grip', 'aria-hidden': 'true' }, '⠿'), h('span', { class: 'muted' }, pos + 1 + '.'),
-        h('span', { class: 'text' }, label(id)), up, down);
-      if (id === focusId) setTimeout(() => (focusDir < 0 && !up.disabled ? up : down.disabled ? up : down).focus());
-      return block;
-    }));
+  const blocksInList = () => [...list.querySelectorAll(':scope > .block')];
+
+  const parts = new Map();  // id -> its block and the pieces that change
+  for (const id of ordered) {
+    const num = h('span', { class: 'muted num' });
+    const up = h('button', { class: 'secondary', type: 'button', 'aria-label': `Move "${label(id)}" up`, onclick: () => move(id, -1) }, '↑');
+    const down = h('button', { class: 'secondary', type: 'button', 'aria-label': `Move "${label(id)}" down`, onclick: () => move(id, 1) }, '↓');
+    const block = h('div', { class: 'block', 'data-id': id },
+      h('span', { class: 'grip', 'aria-hidden': 'true' }, '⠿'), num, h('span', { class: 'text' }, label(id)), up, down);
+    parts.set(id, { block, num, up, down });
+    list.append(block);
   }
-  function move(pos, d) {
-    const id = ordered[pos];
-    [ordered[pos], ordered[pos + d]] = [ordered[pos + d], ordered[pos]];
-    draw(id, d);
+
+  function renumber() {
+    blocksInList().forEach((b, pos, all) => {
+      const p = parts.get(Number(b.dataset.id));
+      p.num.textContent = pos + 1 + '.';
+      p.up.disabled = pos === 0;
+      p.down.disabled = pos === all.length - 1;
+    });
   }
-  let dragging = null;
+
+  // FLIP: note where every block is, change the DOM, then slide each one from its old spot to its new one
+  function flip(change, skip, pop) {
+    const blocks = blocksInList().filter(b => b !== skip);
+    const before = new Map(blocks.map(b => [b, b.getBoundingClientRect().top]));
+    change();
+    for (const b of blocks) {
+      const dy = before.get(b) - b.getBoundingClientRect().top;
+      if (!dy || calm) continue;
+      b.getAnimations().forEach(a => a.cancel());
+      const frames = b === pop
+        ? [{ transform: `translateY(${dy}px)`, scale: 1.04 }, { transform: 'none', scale: 1 }]
+        : [{ transform: `translateY(${dy}px)` }, { transform: 'none' }];
+      b.animate(frames, { duration: b === pop ? 280 : 220, easing: ease });
+    }
+  }
+
+  function move(id, d) {
+    const pos = ordered.indexOf(id), to = pos + d;
+    if (to < 0 || to >= ordered.length) return;
+    [ordered[pos], ordered[to]] = [ordered[to], ordered[pos]];
+    const p = parts.get(id);
+    flip(() => { for (const i of ordered) list.append(parts.get(i).block); }, null, p.block);
+    renumber();
+    (d < 0 && !p.up.disabled ? p.up : p.down.disabled ? p.up : p.down).focus();  // moving the node drops focus
+  }
+
+  // --- dragging ---
+  let held = null, grabY = 0, pointerY = 0, drawnY = 0, frame = 0;
+  const listTop = () => list.getBoundingClientRect().top;
+
   list.addEventListener('pointerdown', (e) => {
     const block = e.target.closest('.block');
-    if (!block || e.target.closest('button')) return;
-    dragging = block;
+    if (!block || e.target.closest('button') || e.button !== 0) return;
+    block.getAnimations().forEach(a => a.cancel());
+    held = block;
+    grabY = e.clientY - block.getBoundingClientRect().top;
+    pointerY = drawnY = e.clientY;
+    slot.style.height = block.offsetHeight + 'px';
+    slot.style.top = block.offsetTop + 'px';
+    list.prepend(slot);  // first in the DOM, so every block paints over it
+    list.classList.add('sorting');
     block.classList.add('dragging');
     list.setPointerCapture(e.pointerId);  // capture on the list: the block itself moves in the DOM
+    frame = requestAnimationFrame(tick);
   });
+
   list.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const others = [...list.children].filter(c => c !== dragging);
-    const next = others.find(c => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
-    if ((next || null) !== dragging.nextElementSibling) list.insertBefore(dragging, next || null);
+    if (!held) return;
+    pointerY = e.clientY;
+    // the held block's middle decides where it goes, so it swaps as soon as it covers half a neighbour
+    const mid = pointerY - grabY + held.offsetHeight / 2 - listTop();
+    const others = blocksInList().filter(b => b !== held);
+    const next = others.find(b => mid < b.offsetTop + b.offsetHeight / 2) || null;
+    if (next !== held.nextElementSibling) {
+      flip(() => list.insertBefore(held, next), held);
+      slot.style.top = held.offsetTop + 'px';
+      renumber();
+    }
   });
+
+  // each frame the block covers part of the distance to the pointer, which is what makes it feel floaty
+  function tick() {
+    if (!held) return;
+    if (pointerY < 60) window.scrollBy(0, -10);
+    else if (pointerY > innerHeight - 60) window.scrollBy(0, 10);
+    drawnY += (pointerY - drawnY) * (calm ? 1 : 0.3);
+    held.style.transform = `translateY(${drawnY - grabY - listTop() - held.offsetTop}px)`;
+    frame = requestAnimationFrame(tick);
+  }
+
   const drop = () => {
-    if (!dragging) return;
-    ordered = [...list.children].map(c => Number(c.dataset.id));
-    dragging = null;
-    draw();
+    if (!held) return;
+    cancelAnimationFrame(frame);
+    const block = held;
+    held = null;
+    const offset = block.getBoundingClientRect().top - (listTop() + block.offsetTop);
+    block.style.transform = '';
+    block.classList.remove('dragging');
+    list.classList.remove('sorting');
+    slot.remove();
+    ordered = blocksInList().map(b => Number(b.dataset.id));
+    renumber();
+    if (!calm && offset) {
+      block.classList.add('settling');  // stay on top of the others while it lands
+      block.animate([{ transform: `translateY(${offset}px)` }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.3, 1.3, .5, 1)' })
+        .finished.then(() => block.classList.remove('settling'), () => block.classList.remove('settling'));
+    }
   };
   list.addEventListener('pointerup', drop);
   list.addEventListener('pointercancel', drop);
-  draw();
+
+  renumber();
   const node = h('div', {}, h('div', { class: 'muted' }, 'Drag the blocks into order, first at the top (or use the arrow buttons).'), list);
   return { node, read: () => ({ submission: ordered }) };
 }

@@ -9,8 +9,151 @@ function h(tag, attrs = {}, ...kids) {
     else if (k === 'class') el.className = v;
     else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  for (const kid of kids.flat()) {
+    if (kid instanceof Node) el.append(kid);
+    else el.append(...withMath(String(kid)));
+  }
   return el;
+}
+
+// ---- Lightweight LaTeX: $inline$ and $$display$$ become DOM nodes (never innerHTML, so answers stay safe) ----
+// Covers what quiz questions use: ^ _ \frac \sqrt \mathbb/\mathbf/\mathrm/\text, greek, \log-style operators, common symbols.
+const TEX_SYMBOLS = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', iota: 'ι',
+  kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', varphi: 'φ',
+  chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ',
+  Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω', infty: '∞', partial: '∂', nabla: '∇', emptyset: '∅', forall: '∀', exists: '∃',
+  times: '×', cdot: '·', div: '÷', pm: '±', mp: '∓', leq: '≤', le: '≤', geq: '≥', ge: '≥', neq: '≠', ne: '≠',
+  approx: '≈', equiv: '≡', sim: '∼', propto: '∝', in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', supset: '⊃',
+  cup: '∪', cap: '∩', land: '∧', lor: '∨', neg: '¬', to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒',
+  Leftarrow: '⇐', leftrightarrow: '↔', Leftrightarrow: '⇔', mapsto: '↦', sum: '∑', prod: '∏', int: '∫', sqrt: '√',
+  ldots: '…', dots: '…', cdots: '⋯', ell: 'ℓ', hbar: 'ℏ', angle: '∠', degree: '°', circ: '∘', star: '⋆', oplus: '⊕',
+  otimes: '⊗', lceil: '⌈', rceil: '⌉', lfloor: '⌊', rfloor: '⌋', langle: '⟨', rangle: '⟩', Theta_: 'Θ',
+  '{': '{', '}': '}', '%': '%', '$': '$', '&': '&', '#': '#', '_': '_', ' ': ' ', ',': '\u2009', ';': '\u2004', ':': '\u2005', '!': '',
+};
+const TEX_OPS = new Set(['log', 'ln', 'lg', 'exp', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'min', 'max', 'lim', 'sup', 'inf', 'gcd', 'det', 'deg', 'arg', 'mod']);
+const TEX_FONTS = new Set(['mathbb', 'mathbf', 'mathrm', 'mathit', 'mathcal', 'mathsf', 'mathtt', 'text', 'textbf', 'textit', 'operatorname', 'boldsymbol']);
+const BB = { C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ' };
+function blackboard(s) {  // double-struck letters, so \mathbb{O} looks like O with a doubled stroke
+  return [...s].map(ch => {
+    if (BB[ch]) return BB[ch];
+    if (/[A-Z]/.test(ch)) return String.fromCodePoint(0x1D538 + ch.charCodeAt(0) - 65);
+    if (/[a-z]/.test(ch)) return String.fromCodePoint(0x1D552 + ch.charCodeAt(0) - 97);
+    if (/[0-9]/.test(ch)) return String.fromCodePoint(0x1D7D8 + ch.charCodeAt(0) - 48);
+    return ch;
+  }).join('');
+}
+
+function renderTex(src) {
+  let i = 0;
+  const span = (cls, ...kids) => { const e = document.createElement('span'); e.className = cls; e.append(...kids); return e; };
+  const txt = (s, cls = '') => span(cls, document.createTextNode(s));
+  const skipSpace = () => { while (src[i] === ' ') i++; };
+
+  // one argument: {group} or a single character/command
+  function arg() {
+    skipSpace();
+    if (src[i] === '{') { i++; const nodes = seq('}'); i++; return nodes; }
+    const a = atom();
+    return a ? [a] : [];
+  }
+  function rawGroup() {  // the literal text of {…}, for \text and font commands
+    skipSpace();
+    if (src[i] !== '{') return src[i++] || '';
+    let depth = 1, out = '';
+    i++;
+    while (i < src.length && depth) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}' && !--depth) break;
+      out += src[i++];
+    }
+    i++;
+    return out;
+  }
+  function command() {
+    let name = '';
+    if (/[a-zA-Z]/.test(src[i])) { while (/[a-zA-Z]/.test(src[i] || '')) name += src[i++]; }
+    else name = src[i++] || '';
+    if (name === 'frac' || name === 'dfrac' || name === 'tfrac') {
+      const top = arg(), bottom = arg();
+      return span('tex-frac', span('tex-num', ...top), span('tex-den', ...bottom));
+    }
+    if (name === 'sqrt') {
+      skipSpace();
+      let index = null;
+      if (src[i] === '[') { const end = src.indexOf(']', i); index = txt(src.slice(i + 1, end), 'tex-index'); i = end + 1; }
+      const body = arg();
+      return span('tex-sqrt', ...(index ? [index] : []), txt('√', 'tex-radic'), span('tex-radicand', ...body));
+    }
+    if (TEX_FONTS.has(name)) {
+      const s = rawGroup();
+      if (name === 'mathbb') return txt(blackboard(s));
+      if (name === 'text' || name === 'textit' || name === 'textbf' || name === 'mathrm' || name === 'operatorname' || name === 'mathbf') {
+        return txt(s, name === 'textbf' || name === 'mathbf' || name === 'boldsymbol' ? 'tex-bold' : name === 'textit' ? 'tex-it' : 'tex-rm');
+      }
+      return txt(s, name === 'mathcal' ? 'tex-cal' : name === 'mathit' ? 'tex-it' : name === 'mathtt' ? 'tex-tt' : 'tex-rm');
+    }
+    if (name === 'left' || name === 'right' || name === 'big' || name === 'Big' || name === 'bigg') return txt('');
+    if (name === 'quad') return txt('\u2003');
+    if (name === 'qquad') return txt('\u2003\u2003');
+    if (name === '\\') return document.createElement('br');
+    if (TEX_OPS.has(name)) return txt(name, 'tex-op');
+    if (name in TEX_SYMBOLS) return txt(TEX_SYMBOLS[name], name === 'sum' || name === 'prod' || name === 'int' ? 'tex-big' : '');
+    return txt('\\' + name);  // unknown: show it as typed rather than hide it
+  }
+  function atom() {
+    const ch = src[i];
+    if (ch === undefined) return null;
+    if (ch === '\\') { i++; return command(); }
+    if (ch === '{') { i++; const nodes = seq('}'); i++; return span('tex-group', ...nodes); }
+    i++;
+    if (/[a-zA-Z]/.test(ch)) return txt(ch, 'tex-var');
+    if (ch === '-') return txt('−');
+    if (ch === "'") return txt('′');
+    return txt(ch);
+  }
+  // a sequence of atoms, each followed by any ^ and _ scripts
+  function seq(stop) {
+    const out = [];
+    while (i < src.length && src[i] !== stop) {
+      if (src[i] === ' ') { i++; continue; }
+      let base = src[i] === '^' || src[i] === '_' ? txt('') : atom();
+      if (!base) break;
+      let sup = null, sub = null;
+      for (;;) {
+        skipSpace();
+        if (src[i] === '^' && !sup) { i++; sup = arg(); }
+        else if (src[i] === '_' && !sub) { i++; sub = arg(); }
+        else break;
+      }
+      if (sup && sub) base = span('tex-scripted', base, span('tex-stack', span('tex-sup', ...sup), span('tex-sub', ...sub)));
+      else if (sup) base = span('tex-scripted', base, span('tex-sup', ...sup));
+      else if (sub) base = span('tex-scripted', base, span('tex-sub', ...sub));
+      out.push(base);
+    }
+    return out;
+  }
+  return seq(null);
+}
+
+// Split plain text into text nodes and rendered math. $…$ needs a non-space just inside each $ and no digit right after
+// the closing one, so "costs $5 and $6" stays text. \$ is a literal dollar sign.
+const MATH_RE = /\$\$([^$]+?)\$\$|(?<!\\)\$(?=\S)((?:[^$\\]|\\.)*?[^\s$\\])\$(?!\d)/g;
+function withMath(text) {
+  if (!text.includes('$')) return [document.createTextNode(text)];
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(MATH_RE)) {
+    if (m.index > last) out.push(document.createTextNode(text.slice(last, m.index)));
+    const display = m[1] !== undefined;
+    let node;
+    try { node = Object.assign(document.createElement('span'), { className: display ? 'tex tex-display' : 'tex' }); node.append(...renderTex((m[1] ?? m[2]).trim())); node.title = m[0]; }
+    catch { node = document.createTextNode(m[0]); }
+    out.push(node);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(document.createTextNode(text.slice(last)));
+  return out;
 }
 
 // The Obsidian-style pill shown on every question, so people know how to answer it.
