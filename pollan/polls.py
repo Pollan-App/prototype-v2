@@ -41,3 +41,10 @@ def poll_id_by_title(db, title):
     if not row:
         raise PollanError(f"no poll titled {title!r}")
     return row["poll_id"]
+
+
+def list_polls(db):
+    """Every poll with its question count, by title."""
+    return [dict(x) for x in db.execute(
+        "SELECT p.poll_id, p.title, (SELECT COUNT(*) FROM questions q WHERE q.poll_id = p.poll_id) AS questions "
+        "FROM polls p ORDER BY p.title")]

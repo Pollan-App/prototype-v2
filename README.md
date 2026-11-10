@@ -182,7 +182,7 @@ The full DDL, with constraints, is in [pollan/schema.sql](pollan/schema.sql).
 
 ```
 pollan.py        CLI entry: init, close, seed, upload, serve, start, simulate, recover, sessions, export
-pollan/          config, schema.sql, db, parser, polls, sessions, live (answers + host view), flush/flusher (Redis -> SQLite), keys (Redis key names), web (the app), static/ (pages),
+pollan/          config, schema.sql, db, parser, polls, sessions, live (answers + host view), flush/flusher (Redis -> SQLite), keys (Redis key names), web/routes/sockets/hub/auth/context (the web app), static/ (pages),
                  redisctl (init/close), sim (simulated students), summary (results), exports (CSV and Excel)
 tests/           pytest suite
 seed/            sample_poll.md, users.sql (fake users), groups.sql

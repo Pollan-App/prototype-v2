@@ -36,6 +36,20 @@ def list_sessions(db):
     return [dict(r) for r in rows]
 
 
+def session_info(db, sid):
+    """A session's basics for the host screen (with its poll title and question count), or None."""
+    row = db.execute(
+        "SELECT s.session_id, s.group_name, s.status, p.title, "
+        "(SELECT COUNT(*) FROM questions q WHERE q.poll_id = s.poll_id) AS n_questions "
+        "FROM sessions s JOIN polls p ON p.poll_id = s.poll_id WHERE s.session_id = ?", (sid,)).fetchone()
+    return dict(row) if row else None
+
+
+def group_sizes(db):
+    return [dict(x) for x in db.execute(
+        "SELECT group_name, COUNT(*) AS size FROM groups GROUP BY group_name ORDER BY group_name")]
+
+
 def running_session_ids(db):
     return [row["session_id"] for row in db.execute(
         "SELECT session_id FROM sessions WHERE status = 'running' ORDER BY session_id")]

@@ -2,7 +2,7 @@
 import json
 import logging
 
-from . import config, keys
+from . import config, keys, sessions
 from .db import now
 from .tally import tally
 
@@ -108,3 +108,14 @@ def live_stats(r, sid, latest=8):
         newest = sorted(answers.items(), key=lambda kv: kv[1]["ts"], reverse=True)[:latest]
         out["responses"] = [(email, a["s"]) for email, a in newest]
     return out
+
+
+def host_view(db, r, sid):
+    """Everything the host's live screen shows: the session's basics, and while it runs, the live numbers.
+
+    None if there is no such session.
+    """
+    info = sessions.session_info(db, sid)
+    if info is None:
+        return None
+    return {"session": info, "live": live_stats(r, sid) if info["status"] == "running" else None}
