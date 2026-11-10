@@ -1,0 +1,5 @@
+-r requirements.txt
+fakeredis
+httpx2
+openpyxl
+pytest

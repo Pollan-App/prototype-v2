@@ -19,6 +19,9 @@ function tagPill(type) {
   return h('span', { class: 'tag' }, TYPE_TAGS[type] || '#' + type);
 }
 
+// The part of an email before the @, used as a short name.
+const shortName = (email) => email.split('@')[0];
+
 function fmtTime(iso) {
   return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 }

@@ -1,7 +1,7 @@
 # Pollan database mockup
 
 > [!NOTE]
-> This first commit is pretty vibe coded, little code was handwritten outside of planning documents and long conversations with claude. Further improvements and cleanups will follow suit. For now this serves as a rough draft.
+> This started as a rough, heavily AI-assisted draft and has since been cleaned up into small modules (see [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)). It is still a mockup of the database side of Pollan, not the finished product.
 
 ## Purpose
 Pollan is a classroom polling application: a host runs a poll, students answer from their own devices, and the host watches the results arrive live. This repository is a mockup of its **database side**, wrapped in a small web app so it can be demoed on real devices. It tests how answers flow through Redis (fast, live) into SQLite (permanent), and how the host sees live and final results.
@@ -23,29 +23,24 @@ Requirements: Python 3 and a Redis-compatible server (Redis or Valkey).
 
 ```
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # or requirements.txt to just run the app
 pytest
 ```
 
-`requirements.txt` lists `redis`, `starlette`, `uvicorn`, `websockets`, `xlsxwriter`, `fakeredis`, `httpx`, `openpyxl` (only used by tests, to read the workbook back) and `pytest`. The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and is skipped if none is installed.
+`requirements.txt` lists what the app needs (`redis`, `starlette`, `uvicorn`, `websockets`, `xlsxwriter`); `requirements-dev.txt` adds the test tools (`fakeredis`, `httpx`, `openpyxl` to read the workbook back, `pytest`). The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and are skipped if none is installed.
 
 ### Commands
-Run them as `python pollan.py <command>`. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).
+Run them as `python pollan.py <command>`; `python pollan.py <command> --help` lists a command's options. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).
 
-| Command | What it does |
-|---|---|
-| `demo [--host ADDR] [--port N]` | Shortcut for the four steps below: `init`, `seed`, `upload test-data/PossibleTemplate.md`, then `serve`. Safe to run again (steps already done are skipped). |
-| `init` | Starts Redis in the background with the append-only file on (data and log in `redis-data/`). Does nothing if a server is already running there, and warns if that one has no append-only file. |
-| `seed` | Loads `test-data/users.txt` (fake users) and `test-data/groups.sql` (groups CS492 with all 50 users, CS101 with users 0-4). Does nothing if users already exist. |
-| `upload FILE.md [--creator EMAIL]` | Parses the md and saves the poll, e.g. `test-data/PossibleTemplate.md` saves "Test question". Errors if the file has no heading or a poll with that title exists. |
-| `serve [--host ADDR] [--port N]` | Runs the web app and prints the two addresses (default `0.0.0.0:8000`, so phones on the network can reach it). Press **Ctrl+C** to stop it. Ends and flushes any session left running first. |
-| `simulate [SESSION_ID] [--users N]` | Plays simulated students in a running session until it ends. |
-| `start "TITLE" --group NAME` | Starts a session from the terminal (the host can also do this in the web app). |
-| `sessions` | Lists every session. |
-| `export SESSION_ID [--results] [--attendance] [--xlsx] [--out-dir DIR]` | Writes the CSVs of any session (both unless you pick one) to `exports/`. `--xlsx` writes the Excel workbook instead (on its own, or alongside whichever CSVs you pick). |
-| `recover` | Ends sessions left running by a crash and flushes Redis, without starting the server. |
-| `close [--force]` | Stops the local Redis server. Refuses while a session is running unless you pass `--force`. |
-| `nuke [--yes]` | **Deletes everything** to start from zero: the SQLite file (and its `-wal`/`-shm`), every key in Redis, and `redis-data/`. Asks you to type `nuke` first unless `--yes`. Leaves `exports/` alone. Stop `serve` first. Run `demo` (or `init`, `seed` and `upload`) again afterwards. |
+- `demo` does `init`, `seed`, `upload seed/sample_poll.md` and `serve`, skipping steps already done.
+- `init` starts Redis in the background with the append-only file on (data and log in `redis-data/`); it does nothing if a server is already running there, and warns if that one has no append-only file. `close` stops it, and refuses while a session is running unless you pass `--force`.
+- `seed` loads the fake users and groups from `seed/` (groups `CS492` with all 50 users, `CS101` with users 0-4). It does nothing if users already exist.
+- `upload FILE.md` parses the md and saves the poll. It errors if the file has no heading or a poll with that title exists.
+- `serve` runs the web app and prints the two addresses (default `0.0.0.0:8000`, so phones on the network can reach it). Ctrl+C stops it. It first ends and flushes any session left running.
+- `start "TITLE" --group NAME` starts a session from the terminal (the host can also do this in the web app); `simulate [SESSION_ID] [--users N]` plays simulated students in it until it ends.
+- `sessions` lists every session. `export SESSION_ID [--results] [--attendance] [--xlsx]` writes a session's files to `exports/` (both CSVs unless you pick; `--xlsx` is the Excel workbook).
+- `recover` ends sessions left running by a crash and flushes Redis, without starting the server.
+- `nuke [--yes]` **deletes everything** to start from zero: the SQLite file (and its `-wal`/`-shm`), every key in Redis, and `redis-data/`. It asks you to type `nuke` first unless `--yes`, and leaves `exports/` alone. Stop `serve` first, then run `demo` again.
 
 Global flags go before the command: `--db PATH` and `--redis-url URL`. Environment variables: `POLLAN_DB`, `POLLAN_REDIS`, `POLLAN_REDIS_DIR`, `POLLAN_FLUSH`, `POLLAN_EXPORTS`. The SQLite file defaults to `pollan.db`.
 
@@ -130,7 +125,7 @@ Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `s
 
 | Piece | Role |
 |---|---|
-| **Python** | `argparse` CLI, the store logic, simulated students, stats. |
+| **Python** | `argparse` CLI, the session and live-answer logic, simulated students, results and exports. |
 | **Starlette + uvicorn** | The web app: JSON endpoints plus websockets. |
 | **xlsxwriter** | Writes the Excel export (pure Python, no other dependencies). |
 | **Plain HTML/JS** | A student page and a host page in `pollan/static/`, no build step and no outside libraries (the router has no internet). |
@@ -138,55 +133,7 @@ Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `s
 | **SQLite** | Permanent storage (foreign keys on, WAL mode). |
 | **pytest + fakeredis** | The test suite. |
 
-### SQLite schema
-
-```
-users(email, hashed_pass, first_name, last_name, role)
-polls(poll_id, title, created_at, creator_email)
-questions(question_id, poll_id, position, prompt, type, answers, correct)
-groups(group_name, email)
-sessions(session_id, poll_id, group_name, status, current_question_id, start_time, end_time)
-session_questions(session_id, question_id, opened_at, closed_at)
-answers(session_id, question_id, user_email, submission, timestamp, fingerprint)
-```
-
-`questions.type` is one of `mcq`, `msq`, `frq`, `slider`, `order`. A submission is a JSON list of option indexes (`mcq`/`msq`), `[value]` (`slider`), the item indexes in the student's order (`order`), or the raw text (`frq`).
-
-The schema is only created if missing, so a `pollan.db` made before these types existed keeps the old `type` constraint: run `python pollan.py nuke` once, then `demo`.
-
-The full DDL, with constraints, is in [pollan/schema.sql](pollan/schema.sql).
-
-### Redis keys
-
-| Key | Type | Holds |
-|---|---|---|
-| `session:{id}:state` | hash | status, current question id, the question as students receive it, and `correct` (host-only, never sent to students) |
-| `session:{id}:members` | set | emails allowed to receive questions and answer |
-| `session:{id}:q:{qid}:answers` | hash | email -> answer, timestamp, fingerprint |
-| `session:{id}:dirty` | set | answers changed since the last flush |
-| `session:{id}:events` | pub/sub | question changed, answer, ended: wakes the websocket handlers |
-| `auth:{token}` | string | a login (email, role, name), expires after 12 hours |
-
-### Web endpoints
-
-| What it is| What it does |
-|---|---|
-| `GET /`, `GET /host` | The student and host pages. |
-| `POST /api/login`, `GET /api/me` | Sign in with a seeded account and get a token. |
-| `WS /ws/student?token=` | Server sends `waiting`, `question`, `ended` and `ack`; the student sends `answer`. |
-| `WS /ws/host/{id}?token=` | Pushes the host's live view whenever it changes. |
-| `GET /api/host/overview`, `POST /api/host/sessions` | Polls, groups and sessions; start a session. |
-| `GET /api/host/sessions/{id}` (`/summary`, `/export/results`, `/export/attendance`), `POST .../next`, `POST .../end` | Run a session and read its results. |
-
-### Code
-
-```
-pollan.py        CLI entry: init, close, seed, upload, serve, start, simulate, recover, sessions, export
-pollan/          config, schema.sql, db, parser, store (Redis + SQLite logic), web (the app), static/ (pages),
-                 redisctl (init/close), sim (simulated students), stats (results and CSVs)
-tests/           pytest suite
-test-data/       PossibleTemplate.md, users.txt (fake users), groups.sql
-```
+For how the code is organised, how Redis is used, the database schema and the web endpoints, see [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
 ## Design choices
 
@@ -222,17 +169,3 @@ This is a rough demo of the database side, not a finished or secure product.
 - **Limited content.** No media on questions, no LaTeX rendering (stored as raw text), and free-response answers are never graded. Slider and order questions are all-or-nothing: no partial credit for being close.
 - **`nuke` is irreversible.** It deletes the SQLite file and all Redis data with no backup. CSVs already in `exports/` are kept.
 - **Tests are not exhaustive.** They use `fakeredis`, so real-Redis behaviour is only covered by the one `init`/`close` test.
-
-## TODOs
-Ideas for new versions:
-
-- [ ] Real password hashing and tokens that don't travel in URLs (plus HTTPS if it ever leaves the private network).
-- [ ] FingerprintJS vendored locally, replacing the stand-in fingerprint.
-- [ ] Snapshot the group roster when a session starts, so old absentee lists don't change.
-- [ ] Resume a session after a crash instead of force-ending it.
-- [ ] Upload polls from the web app instead of the terminal.
-- [ ] Media on questions and LaTeX rendering.
-- [ ] Grading of free-response answers.
-- [ ] Polls that don't need a group.
-- [ ] Even more question types (matching, image answers)
-- [ ] An Obsidian plugin to quickly make the polls and options for them
