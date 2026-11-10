@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 
 from . import config
 from .db import connect
+from .errors import PollanError
 from .parser import parse_markdown
+from .tally import tally
 
 log = logging.getLogger("pollan")
 
@@ -24,10 +26,6 @@ OK = "ok"
 NOT_MEMBER = "not_member"
 CLOSED = "closed"
 INVALID = "invalid"
-
-
-class PollanError(Exception):
-    pass
 
 
 def now():
@@ -127,26 +125,30 @@ def find_running_session(db, email):
     return row["session_id"] if row else None
 
 
-def start_session(db, r, title, group_name):
-    """Create a running session of the poll for the group and open its first question."""
-    poll = db.execute("SELECT poll_id FROM polls WHERE title = ?", (title,)).fetchone()
-    if not poll:
+def poll_id_by_title(db, title):
+    row = db.execute("SELECT poll_id FROM polls WHERE title = ?", (title,)).fetchone()
+    if not row:
         raise PollanError(f"no poll titled {title!r}")
+    return row["poll_id"]
+
+
+def start_session(db, r, poll_id, group_name):
+    """Create a running session of the poll for the group and open its first question."""
+    if not db.execute("SELECT 1 FROM polls WHERE poll_id = ?", (poll_id,)).fetchone():
+        raise PollanError(f"no poll with id {poll_id!r}")
     members = group_members(db, group_name)
     if not members:
         raise PollanError(f"no group named {group_name!r}")
-    running = db.execute(
-        "SELECT session_id FROM sessions WHERE group_name = ? AND status = 'running'", (group_name,)).fetchone()
-    if running:
-        raise PollanError(f"group {group_name!r} already has a running session ({running['session_id']})")
-    try:
+    try:  # the unique index one_running_per_group is what guarantees a single running session per group
         with db:
             sid = db.execute(
                 "INSERT INTO sessions (poll_id, group_name, status, start_time) VALUES (?, ?, 'running', ?)",
-                (poll["poll_id"], group_name, now()),
+                (poll_id, group_name, now()),
             ).lastrowid
     except sqlite3.IntegrityError:
-        raise PollanError(f"group {group_name!r} already has a running session")
+        running = db.execute("SELECT session_id FROM sessions WHERE group_name = ? AND status = 'running'",
+                             (group_name,)).fetchone()
+        raise PollanError(f"group {group_name!r} already has a running session ({running['session_id']})")
     r.sadd(k_members(sid), *members)
     open_question(db, r, sid, question_ids(db, sid)[0])
     return sid
@@ -268,32 +270,6 @@ def _normalise(question, submission):
         return json.dumps(list(picks)) if len(picks) == 1 and lo <= picks[0] <= hi else None
     if kind == "order":
         return json.dumps(list(picks)) if sorted(picks) == sorted(question["ids"]) else None
-    return None
-
-
-def tally(question, correct, submissions):
-    """The bars for a choice-type question: {"labels", "counts", "good"} (good = indexes of the right bars).
-
-    `submissions` are the decoded JSON lists. mcq/msq: one bar per option; slider: one bar per value from
-    min to max; order: two bars (right order / other order). None for free response.
-    """
-    kind = question["type"]
-    if kind in ("mcq", "msq"):
-        labels, counts = list(question["options"]), [0] * len(question["options"])
-        for sub in submissions:
-            for i in sub:
-                counts[i] += 1
-        return {"labels": labels, "counts": counts, "good": list(correct)}
-    if kind == "slider":
-        lo, hi = question["options"]
-        counts = [0] * (hi - lo + 1)
-        for sub in submissions:
-            counts[sub[0] - lo] += 1
-        return {"labels": [str(v) for v in range(lo, hi + 1)], "counts": counts, "good": [correct[0] - lo]}
-    if kind == "order":
-        right = sum(1 for sub in submissions if list(sub) == list(correct))
-        return {"labels": ["Correct order", "Other order"], "counts": [right, len(submissions) - right],
-                "good": [0]}
     return None
 
 

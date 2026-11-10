@@ -34,10 +34,10 @@ Run them as `python pollan.py <command>`. For the demo, run `demo`, or `init`, `
 
 | Command | What it does |
 |---|---|
-| `demo [--host ADDR] [--port N]` | Shortcut for the four steps below: `init`, `seed`, `upload test-data/PossibleTemplate.md`, then `serve`. Safe to run again (steps already done are skipped). |
+| `demo [--host ADDR] [--port N]` | Shortcut for the four steps below: `init`, `seed`, `upload seed/sample_poll.md`, then `serve`. Safe to run again (steps already done are skipped). |
 | `init` | Starts Redis in the background with the append-only file on (data and log in `redis-data/`). Does nothing if a server is already running there, and warns if that one has no append-only file. |
-| `seed` | Loads `test-data/users.txt` (fake users) and `test-data/groups.sql` (groups CS492 with all 50 users, CS101 with users 0-4). Does nothing if users already exist. |
-| `upload FILE.md [--creator EMAIL]` | Parses the md and saves the poll, e.g. `test-data/PossibleTemplate.md` saves "Test question". Errors if the file has no heading or a poll with that title exists. |
+| `seed` | Loads `seed/users.sql` (fake users) and `seed/groups.sql` (groups CS492 with all 50 users, CS101 with users 0-4). Does nothing if users already exist. |
+| `upload FILE.md [--creator EMAIL]` | Parses the md and saves the poll, e.g. `seed/sample_poll.md` saves "Test question". Errors if the file has no heading or a poll with that title exists. |
 | `serve [--host ADDR] [--port N]` | Runs the web app and prints the two addresses (default `0.0.0.0:8000`, so phones on the network can reach it). Press **Ctrl+C** to stop it. Ends and flushes any session left running first. |
 | `simulate [SESSION_ID] [--users N]` | Plays simulated students in a running session until it ends. |
 | `start "TITLE" --group NAME` | Starts a session from the terminal (the host can also do this in the web app). |
@@ -185,7 +185,7 @@ pollan.py        CLI entry: init, close, seed, upload, serve, start, simulate, r
 pollan/          config, schema.sql, db, parser, store (Redis + SQLite logic), web (the app), static/ (pages),
                  redisctl (init/close), sim (simulated students), stats (results and CSVs)
 tests/           pytest suite
-test-data/       PossibleTemplate.md, users.txt (fake users), groups.sql
+seed/            sample_poll.md, users.sql (fake users), groups.sql
 ```
 
 ## Design choices

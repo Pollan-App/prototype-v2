@@ -39,8 +39,8 @@ def test_summary_scores_absentees_and_collisions(db, r, poll):
 
 
 def test_ungraded_mcq_and_early_end(db, r):
-    store.upload_poll(db, "# Ungraded\n1. Q\n- [ ] a\n- [ ] b\n2. Q2\n- [x] a\n", store.default_creator(db))
-    sid = store.start_session(db, r, "Ungraded", "CS101")
+    poll = store.upload_poll(db, "# Ungraded\n1. Q\n- [ ] a\n- [ ] b\n2. Q2\n- [x] a\n", store.default_creator(db))
+    sid = store.start_session(db, r, poll, "CS101")
     store.submit_answer(r, sid, qid_of(db, "Q"), "0@gmail.com", [0])
     store.end_session(db, r, sid)  # ended during question 1
     s = stats.session_summary(db, sid)

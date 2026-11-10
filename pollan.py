@@ -11,6 +11,7 @@ import redis
 import uvicorn
 
 from pollan import config, db as pdb, redisctl, sim, stats, store, web
+from pollan.errors import PollanError
 
 
 def make_redis(args):
@@ -63,7 +64,7 @@ def cmd_close(args):
         with closing(pdb.connect(args.db, init=False)) as conn:
             running = store.running_session_ids(conn)
         if running and not args.force:
-            raise store.PollanError(f"session(s) {', '.join(map(str, running))} still running; end them first, or "
+            raise PollanError(f"session(s) {', '.join(map(str, running))} still running; end them first, or "
                                     "use --force (`pollan.py recover` or the next `serve` will end and flush them)")
     print(redisctl.close(args.redis_url))
 
@@ -126,8 +127,8 @@ def cmd_demo(args):
     cmd_seed(args)
     with open_db(args) as conn:
         try:
-            upload_file(conn, config.ROOT / "test-data" / "PossibleTemplate.md", None)
-        except store.PollanError as e:
+            upload_file(conn, config.SEED_DIR / "sample_poll.md", None)
+        except PollanError as e:
             print(f"sample poll not uploaded: {e}")
     cmd_serve(args)
 
@@ -135,7 +136,7 @@ def cmd_demo(args):
 def cmd_start(args):
     r = make_redis(args)
     with open_db(args) as conn:
-        sid = store.start_session(conn, r, args.title, args.group)
+        sid = store.start_session(conn, r, store.poll_id_by_title(conn, args.title), args.group)
     print(f"session {sid} running for group {args.group!r}; the host controls it at /host of `pollan.py serve`")
 
 
@@ -146,7 +147,7 @@ def cmd_simulate(args):
         if sid is None:
             running = store.running_session_ids(conn)
             if len(running) != 1:
-                raise store.PollanError("give a SESSION_ID: " + (
+                raise PollanError("give a SESSION_ID: " + (
                     f"running sessions are {running}" if running else "no session is running"))
             sid = running[0]
         try:
@@ -168,7 +169,7 @@ def cmd_sessions(args):
 def cmd_export(args):
     with open_db(args) as conn:
         if not conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (args.session,)).fetchone():
-            raise store.PollanError(f"no session {args.session}")
+            raise PollanError(f"no session {args.session}")
         both = not (args.results or args.attendance or args.xlsx)
         for path in stats.export_session(conn, args.session, args.out_dir, results=args.results or both,
                                          attendance=args.attendance or both, xlsx=args.xlsx):
@@ -225,7 +226,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     try:
         args.func(args)
-    except (store.PollanError, ValueError, OSError) as e:
+    except (PollanError, ValueError, OSError) as e:
         sys.exit(f"error: {e}")
 
 

@@ -6,7 +6,7 @@ import pytest
 from pollan import db as pdb
 from pollan import store
 
-TEMPLATE = Path(__file__).resolve().parent.parent / "test-data" / "PossibleTemplate.md"
+TEMPLATE = Path(__file__).resolve().parent.parent / "seed" / "sample_poll.md"
 
 
 @pytest.fixture
@@ -29,8 +29,8 @@ def r():
 
 @pytest.fixture
 def poll(db):
-    store.upload_poll(db, TEMPLATE.read_text(), store.default_creator(db))
-    return "Test question"
+    """The poll_id of the sample poll ("Test question", 8 questions)."""
+    return store.upload_poll(db, TEMPLATE.read_text(), store.default_creator(db))
 
 
 @pytest.fixture

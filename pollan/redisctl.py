@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import redis
 
 from . import config
-from .store import PollanError
+from .errors import PollanError
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 

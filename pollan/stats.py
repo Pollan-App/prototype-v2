@@ -5,7 +5,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from .store import tally
+from .tally import tally
 
 
 def _is_correct(question, submission):

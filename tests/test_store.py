@@ -3,7 +3,8 @@ import json
 import pytest
 
 from pollan import config, store
-from pollan.store import CLOSED, INVALID, NOT_MEMBER, OK, PollanError
+from pollan.errors import PollanError
+from pollan.store import CLOSED, INVALID, NOT_MEMBER, OK
 from tests.conftest import TEMPLATE
 
 IN = "0@gmail.com"  # CS101 member
@@ -40,7 +41,7 @@ def test_upload_duplicate_title_errors(db, poll):
 
 def test_start_validation(db, r, poll):
     with pytest.raises(PollanError, match="no poll"):
-        store.start_session(db, r, "nope", "CS101")
+        store.start_session(db, r, 9999, "CS101")
     with pytest.raises(PollanError, match="no group"):
         store.start_session(db, r, poll, "nope")
     store.start_session(db, r, poll, "CS101")

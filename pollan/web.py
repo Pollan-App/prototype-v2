@@ -23,6 +23,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket
 
 from . import stats, store
+from .errors import PollanError
 from .db import connect
 
 log = logging.getLogger("pollan")
@@ -183,10 +184,7 @@ def create_app(db_path, r, flush_interval=None):
     def start_session(auth, body, request):
         group = str(body.get("group", ""))
         with dbc() as db:
-            poll = db.execute("SELECT title FROM polls WHERE poll_id = ?", (body.get("poll_id"),)).fetchone()
-            if not poll:
-                raise store.PollanError("pick a poll")
-            return {"session_id": store.start_session(db, r, poll["title"], group)}
+            return {"session_id": store.start_session(db, r, body.get("poll_id"), group)}
 
     def host_view(sid):
         """Everything the host's live screen shows, read from Redis."""
@@ -395,7 +393,7 @@ def create_app(db_path, r, flush_interval=None):
             WebSocketRoute("/ws/student", student_ws),
             Mount("/static", Static(directory=STATIC)),
         ],
-        exception_handlers={store.PollanError: on_error, HTTPException: on_http_error},
+        exception_handlers={PollanError: on_error, HTTPException: on_http_error},
         lifespan=lifespan,
     )
 

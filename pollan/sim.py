@@ -5,7 +5,11 @@ import random
 import time
 from dataclasses import dataclass
 
-from . import config, store
+from . import store
+from .errors import PollanError
+
+ANSWER_WINDOW = 10  # simulated students answer within this many seconds of a question opening
+ANSWER_RATE = 0.9  # fraction of simulated students that answer a question
 
 WORDS = [
     "apple", "river", "blue", "quantum", "garden", "pizza", "silver", "thunder", "pencil", "mountain",
@@ -27,8 +31,8 @@ class Simulator:
     def __init__(self, members, outsiders, n_users, rng=None, window=None, rate=None,
                  change_rate=0.15, outsiders_per_question=2):
         self.rng = rng or random.Random()
-        self.window = config.ANSWER_WINDOW if window is None else window
-        self.rate = config.ANSWER_RATE if rate is None else rate
+        self.window = ANSWER_WINDOW if window is None else window
+        self.rate = ANSWER_RATE if rate is None else rate
         self.change_rate = change_rate
         self.outsiders = list(outsiders)
         self.outsiders_per_question = outsiders_per_question
@@ -103,7 +107,7 @@ def run_simulation(db, r, sid, n_users, rng=None, window=None, log=print, tick=0
     sess = db.execute("SELECT group_name FROM sessions WHERE session_id = ? AND status = 'running'",
                       (sid,)).fetchone()
     if not sess:
-        raise store.PollanError(f"session {sid} is not running")
+        raise PollanError(f"session {sid} is not running")
     simu = Simulator(store.group_members(db, sess["group_name"]), store.outsiders(db, sess["group_name"]),
                      n_users, rng=rng, window=window)
     log(f"session {sid}: {len(simu.users)} simulated students, waiting for the host to move through the questions")

@@ -8,7 +8,7 @@ import pytest
 import redis
 
 from pollan import redisctl, stats, store
-from pollan.store import PollanError
+from pollan.errors import PollanError
 from tests.test_store import qid
 
 ROOT = Path(__file__).resolve().parent.parent
