@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import redis
 
-from pollan import redisctl, stats, store
+from pollan import exports, redisctl, store, summary as summaries
 from pollan.errors import PollanError
 from tests.test_store import qid
 
@@ -26,7 +26,7 @@ def run_session(db, r, poll, group="CS101"):
 
 def test_attendance_csv(db, r, poll, tmp_path):
     sid = run_session(db, r, poll)
-    path = stats.export_attendance(stats.session_summary(db, sid), tmp_path / "a.csv")
+    [path] = exports.export_session(summaries.session_summary(db, sid), tmp_path, ["attendance"])
     rows = list(csv.DictReader(path.open()))
     assert len(rows) == 5
     by = {x["email"]: x for x in rows}
@@ -41,13 +41,13 @@ def test_attendance_csv(db, r, poll, tmp_path):
 def test_list_sessions_and_export_any_session(db, r, poll, tmp_path):
     first = run_session(db, r, poll)
     second = run_session(db, r, poll)  # same group, same poll, later
-    rows = stats.list_sessions(db)
+    rows = store.list_sessions(db)
     assert [s["session_id"] for s in rows] == [second, first]  # newest first
     assert rows[0]["present"] == 2 and rows[0]["total"] == 5 and rows[0]["title"] == "Test question"
-    paths = stats.export_session(db, first, tmp_path)  # the older one, after a newer one exists
+    paths = exports.export_session(summaries.session_summary(db, first), tmp_path, ["results", "attendance"])  # the older one, after a newer one exists
     assert [p.name for p in paths] == [f"session_{first}.csv", f"session_{first}_attendance.csv"]
     assert all(p.exists() for p in paths)
-    only = stats.export_session(db, second, tmp_path, results=False)
+    only = exports.export_session(summaries.session_summary(db, second), tmp_path, ["attendance"])
     assert [p.name for p in only] == [f"session_{second}_attendance.csv"]
 
 
@@ -148,7 +148,7 @@ def test_nuke_without_a_terminal_cancels_and_refuses_remote_hosts(db_path, db):
 def test_xlsx_workbook(db, r, poll, tmp_path):
     from openpyxl import load_workbook
     sid = run_session(db, r, poll)
-    paths = stats.export_session(db, sid, tmp_path, results=False, attendance=False, xlsx=True)
+    paths = exports.export_session(summaries.session_summary(db, sid), tmp_path, ["xlsx"])
     assert [p.name for p in paths] == [f"session_{sid}.xlsx"]
     wb = load_workbook(paths[0])
     assert wb.sheetnames == ["Summary", "Results", "Attendance", "Q1", "Q2"]
@@ -170,7 +170,7 @@ def test_xlsx_never_stores_formulas(db, r, poll, tmp_path):
     store.submit_answer(r, sid, qid(db, 5), "0@gmail.com", "=HYPERLINK(\"http://x\",\"hi\")", 5)
     store.end_session(db, r, sid)
     path = tmp_path / "f.xlsx"
-    stats.write_xlsx(stats.session_summary(db, sid), path)
+    exports.write_xlsx(summaries.session_summary(db, sid), path)
     cells = [c for ws in load_workbook(path) for row in ws.iter_rows() for c in row if c.value]
     assert not any(c.data_type == "f" for c in cells)
     assert any(c.value == '=HYPERLINK("http://x","hi")' for c in cells)
@@ -195,7 +195,7 @@ def test_xlsx_session_with_nothing_asked(db, r, poll, tmp_path):
     sid = store.start_session(db, r, poll, "CS101")
     store.end_session(db, r, sid)
     path = tmp_path / "e.xlsx"
-    stats.write_xlsx(stats.session_summary(db, sid), path)
+    exports.write_xlsx(summaries.session_summary(db, sid), path)
     assert load_workbook(path).sheetnames[:3] == ["Summary", "Results", "Attendance"]
 
 
@@ -207,8 +207,8 @@ def test_csv_neutralises_formulas(db, r, poll, tmp_path):
     for i, text in enumerate(evil):
         store.submit_answer(r, sid, qid(db, 5), f"{i}@gmail.com", text, 5)
     store.end_session(db, r, sid)
-    summary = stats.session_summary(db, sid)
-    rows = list(csv.DictReader(stats.csv_text(summary, "results").splitlines()))
+    summary = summaries.session_summary(db, sid)
+    rows = list(csv.DictReader(exports.render(summary, "results").decode().splitlines()))
     by_email = {row["email"]: row["Q5"] for row in rows}
     assert [by_email[f"{i}@gmail.com"] for i in range(4)] == ["'" + t for t in evil]
     assert all(row["score (of 4)"].isdigit() for row in rows)  # numbers are not prefixed

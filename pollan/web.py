@@ -1,7 +1,7 @@
 """The web app: students answer over websockets, the host runs sessions from a dashboard.
 
 Students open `/`, the host opens `/host`. Both log in with a seeded account. Everything of substance
-goes through the functions in `store`/`stats`; this module is only transport (HTTP, websockets) and
+goes through the functions in `store`/`summary`/`exports`; this module is only transport (HTTP, websockets) and
 login. Live updates are driven by the per-session Redis events channels: a listener thread turns each
 event into an asyncio wake-up for the websocket handlers that care about it.
 """
@@ -22,7 +22,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket
 
-from . import stats, store
+from . import exports, store, summary as summaries
 from .errors import PollanError
 from .db import connect
 
@@ -177,7 +177,7 @@ def create_app(db_path, r, flush_interval=None):
                     "AS questions FROM polls p ORDER BY p.title")],
                 "groups": [dict(x) for x in db.execute(
                     "SELECT group_name, COUNT(*) AS size FROM groups GROUP BY group_name ORDER BY group_name")],
-                "sessions": stats.list_sessions(db),
+                "sessions": store.list_sessions(db),
             }
 
     @api("host")
@@ -220,7 +220,7 @@ def create_app(db_path, r, flush_interval=None):
             if db.execute("SELECT 1 FROM sessions WHERE session_id = ?", (sid,)).fetchone() is None:
                 raise HTTPException(404, f"no session {sid}")
             store.flush(db, r, sid)  # a running session: bring SQLite up to date first
-            return stats.session_summary(db, sid)
+            return summaries.session_summary(db, sid)
 
     @api("host")
     def summary(auth, body, request):
@@ -229,15 +229,10 @@ def create_app(db_path, r, flush_interval=None):
     @api("host")
     def export(auth, body, request):
         sid, kind = int(request.path_params["sid"]), request.path_params["kind"]
-        if kind == "xlsx":
-            return Response(stats.xlsx_bytes(summary_of(sid)),
-                            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            headers={"Content-Disposition": f'attachment; filename="session_{sid}.xlsx"'})
-        if kind not in stats.WRITERS:
+        if kind not in exports.KINDS:
             raise HTTPException(404, "unknown export")
-        name = f"session_{sid}.csv" if kind == "results" else f"session_{sid}_attendance.csv"
-        return Response(stats.csv_text(summary_of(sid), kind), media_type="text/csv",
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        return Response(exports.render(summary_of(sid), kind), media_type=exports.MEDIA_TYPES[kind],
+                        headers={"Content-Disposition": f'attachment; filename="{exports.filename(sid, kind)}"'})
 
     # --- host: websocket -----------------------------------------------------------------
 

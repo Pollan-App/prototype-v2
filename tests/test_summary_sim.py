@@ -1,7 +1,7 @@
 import csv
 import random
 
-from pollan import sim, stats, store
+from pollan import exports, sim, store, summary as summaries
 from tests.test_store import qid
 
 
@@ -25,7 +25,7 @@ def test_summary_scores_absentees_and_collisions(db, r, poll):
         4: {"0@gmail.com": ([0], 10)},
         5: {"0@gmail.com": ("Ada", 10)},
     }, end_early_after=5)
-    s = stats.session_summary(db, sid)
+    s = summaries.session_summary(db, sid)
     assert s["graded_total"] == 4 and s["present"] == 3 and s["total"] == 5
     assert sorted(a["email"] for a in s["absent"]) == ["3@gmail.com", "4@gmail.com"]
     scores = {st["email"]: st["score"] for st in s["students"]}
@@ -43,7 +43,7 @@ def test_ungraded_mcq_and_early_end(db, r):
     sid = store.start_session(db, r, poll, "CS101")
     store.submit_answer(r, sid, qid_of(db, "Q"), "0@gmail.com", [0])
     store.end_session(db, r, sid)  # ended during question 1
-    s = stats.session_summary(db, sid)
+    s = summaries.session_summary(db, sid)
     assert len(s["questions"]) == 1  # question 2 was never opened
     assert s["graded_total"] == 0  # nothing marked correct: ungraded
     assert all(st["score"] == 0 for st in s["students"])
@@ -58,7 +58,7 @@ def test_csv_export(db, r, poll, tmp_path):
     finish(db, r, sid, {1: {"0@gmail.com": ([0], 1)}, 2: {"0@gmail.com": ([1], 1)},
                         3: {}, 4: {"0@gmail.com": ([0], 1)}, 5: {"0@gmail.com": ("Ada", 1)}},
            end_early_after=5)
-    path = stats.export_csv(stats.session_summary(db, sid), tmp_path / "out" / "s.csv")
+    [path] = exports.export_session(summaries.session_summary(db, sid), tmp_path / "out", ["results"])
     rows = list(csv.reader(path.open()))
     assert rows[0] == ["email", "first_name", "last_name", "Q1", "Q2", "Q3", "Q4", "Q5", "score (of 4)"]
     assert len(rows) == 1 + 5
@@ -110,7 +110,7 @@ def test_grading_every_question_type(db, r, poll):
         7: {"0@gmail.com": ([21], 1), "1@gmail.com": ([20], 2)},
         8: {"0@gmail.com": ([0, 1, 2, 3], 1), "1@gmail.com": ([1, 0, 2, 3], 2)},
     })
-    s = stats.session_summary(db, sid)
+    s = summaries.session_summary(db, sid)
     score = {st["email"]: st["score"] for st in s["students"]}
     assert score["0@gmail.com"] == 5 and score["1@gmail.com"] == 1 and score["2@gmail.com"] == 0
     q2, q7, q8 = s["questions"][1], s["questions"][6], s["questions"][7]

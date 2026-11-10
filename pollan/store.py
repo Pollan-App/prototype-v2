@@ -100,6 +100,16 @@ def question_ids(db, sid):
         "WHERE s.session_id = ? ORDER BY q.position", (sid,))]
 
 
+def list_sessions(db):
+    """Every session, newest first, with how many of the group's members took part."""
+    rows = db.execute(
+        "SELECT s.session_id, p.title, s.group_name, s.status, s.start_time, s.end_time, "
+        "(SELECT COUNT(DISTINCT a.user_email) FROM answers a WHERE a.session_id = s.session_id) AS present, "
+        "(SELECT COUNT(*) FROM groups g WHERE g.group_name = s.group_name) AS total "
+        "FROM sessions s JOIN polls p ON p.poll_id = s.poll_id ORDER BY s.session_id DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
 def running_session_ids(db):
     return [row["session_id"] for row in db.execute(
         "SELECT session_id FROM sessions WHERE status = 'running' ORDER BY session_id")]

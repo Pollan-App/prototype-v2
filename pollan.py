@@ -10,7 +10,7 @@ from pathlib import Path
 import redis
 import uvicorn
 
-from pollan import config, db as pdb, redisctl, sim, stats, store, web
+from pollan import config, db as pdb, exports, redisctl, sim, store, summary, web
 from pollan.errors import PollanError
 
 
@@ -158,7 +158,7 @@ def cmd_simulate(args):
 
 def cmd_sessions(args):
     with open_db(args) as conn:
-        rows = stats.list_sessions(conn)
+        rows = store.list_sessions(conn)
     if not rows:
         print("no sessions yet")
     for s in rows:
@@ -168,11 +168,8 @@ def cmd_sessions(args):
 
 def cmd_export(args):
     with open_db(args) as conn:
-        if not conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (args.session,)).fetchone():
-            raise PollanError(f"no session {args.session}")
-        both = not (args.results or args.attendance or args.xlsx)
-        for path in stats.export_session(conn, args.session, args.out_dir, results=args.results or both,
-                                         attendance=args.attendance or both, xlsx=args.xlsx):
+        kinds = [k for k in exports.KINDS if getattr(args, k)] or ["results", "attendance"]
+        for path in exports.export_session(summary.session_summary(conn, args.session), args.out_dir, kinds):
             print(f"saved {path}")
 
 
