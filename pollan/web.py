@@ -1,7 +1,7 @@
 """The web app: students answer over websockets, the host runs sessions from a dashboard.
 
 Students open `/`, the host opens `/host`. Both log in with a seeded account. Everything of substance
-goes through the functions in `store`/`summary`/`exports`; this module is only transport (HTTP, websockets) and
+goes through the functions in `sessions`/`live`/`summary`/`exports`; this module is only transport (HTTP, websockets) and
 login. Live updates are driven by the per-session Redis events channels: a listener thread turns each
 event into an asyncio wake-up for the websocket handlers that care about it.
 """
@@ -22,7 +22,8 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket
 
-from . import exports, store, summary as summaries
+from . import exports, flusher, keys, live, sessions, summary as summaries
+from .flush import flush as flush_session
 from .errors import PollanError
 from .db import connect
 
@@ -57,7 +58,7 @@ class Hub:
 
     def _listen(self):
         ps = self.r.pubsub(ignore_subscribe_messages=True)
-        ps.psubscribe("session:*:events")
+        ps.psubscribe(keys.events_pattern())
         try:
             while not self._halt.is_set():
                 msg = ps.get_message(timeout=0.1)
@@ -177,14 +178,14 @@ def create_app(db_path, r, flush_interval=None):
                     "AS questions FROM polls p ORDER BY p.title")],
                 "groups": [dict(x) for x in db.execute(
                     "SELECT group_name, COUNT(*) AS size FROM groups GROUP BY group_name ORDER BY group_name")],
-                "sessions": store.list_sessions(db),
+                "sessions": sessions.list_sessions(db),
             }
 
     @api("host")
     def start_session(auth, body, request):
         group = str(body.get("group", ""))
         with dbc() as db:
-            return {"session_id": store.start_session(db, r, body.get("poll_id"), group)}
+            return {"session_id": sessions.start_session(db, r, body.get("poll_id"), group)}
 
     def host_view(sid):
         """Everything the host's live screen shows, read from Redis."""
@@ -197,7 +198,7 @@ def create_app(db_path, r, flush_interval=None):
                 raise HTTPException(404, f"no session {sid}")
             view = {"session": dict(sess), "live": None}
             if sess["status"] == "running":
-                view["live"] = store.live_stats(r, sid)
+                view["live"] = live.live_stats(r, sid)
             return view
 
     @api("host")
@@ -207,19 +208,19 @@ def create_app(db_path, r, flush_interval=None):
     @api("host")
     def next_question(auth, body, request):
         with dbc() as db:
-            return {"ended": store.next_question(db, r, int(request.path_params["sid"])) is None}
+            return {"ended": sessions.next_question(db, r, int(request.path_params["sid"])) is None}
 
     @api("host")
     def end_session(auth, body, request):
         with dbc() as db:
-            store.end_session(db, r, int(request.path_params["sid"]))
+            sessions.end_session(db, r, int(request.path_params["sid"]))
         return {"ended": True}
 
     def summary_of(sid):
         with dbc() as db:
             if db.execute("SELECT 1 FROM sessions WHERE session_id = ?", (sid,)).fetchone() is None:
                 raise HTTPException(404, f"no session {sid}")
-            store.flush(db, r, sid)  # a running session: bring SQLite up to date first
+            flush_session(db, r, sid)  # a running session: bring SQLite up to date first
             return summaries.session_summary(db, sid)
 
     @api("host")
@@ -277,17 +278,17 @@ def create_app(db_path, r, flush_interval=None):
 
         def view(self):
             """The message the student should be showing now (sync: touches Redis and SQLite)."""
-            if self.sid is None or not r.exists(store.k_state(self.sid)):
+            if self.sid is None or not r.exists(keys.state(self.sid)):
                 had_session = self.sid is not None
                 with dbc() as db:
-                    self.sid = store.find_running_session(db, self.email)
+                    self.sid = sessions.find_running_session(db, self.email)
                 if self.sid is None:
                     ended = had_session or (self.last or {}).get("type") == "ended"
                     return {"type": "ended" if ended else "waiting"}
-            q = store.get_current_question(r, self.sid, self.email)
+            q = live.get_current_question(r, self.sid, self.email)
             if q is None:  # not a member, or between two questions
                 return {"type": "waiting"}
-            mine = store.my_answer(r, self.sid, q["question_id"], self.email)
+            mine = live.my_answer(r, self.sid, q["question_id"], self.email)
             if mine is not None and q["type"] != "frq":
                 mine = json.loads(mine)
             return {"type": "question", "session_id": self.sid, "question": q, "my_answer": mine}
@@ -298,9 +299,9 @@ def create_app(db_path, r, flush_interval=None):
             try:
                 qid = int(msg.get("question_id"))
             except (TypeError, ValueError):
-                return store.INVALID
+                return live.INVALID
             fingerprint = msg.get("fingerprint")
-            return store.submit_answer(r, self.sid, qid, self.email, msg.get("submission"),
+            return live.submit_answer(r, self.sid, qid, self.email, msg.get("submission"),
                                        None if fingerprint is None else str(fingerprint)[:64])
 
     async def student_ws(ws: WebSocket):
@@ -362,12 +363,12 @@ def create_app(db_path, r, flush_interval=None):
     @asynccontextmanager
     async def lifespan(app):
         hub.start(asyncio.get_running_loop())
-        flusher = store.Flusher(db_path, r, flush_interval)
-        flusher.start()
+        saver = flusher.Flusher(db_path, r, flush_interval)
+        saver.start()
         try:
             yield
         finally:
-            flusher.stop()
+            saver.stop()
             hub.stop()
 
     host = "/api/host/sessions/{sid:int}"

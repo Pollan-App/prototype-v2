@@ -1,9 +1,15 @@
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config
 
 SCHEMA = Path(__file__).with_name("schema.sql")
+
+
+def now():
+    """The current time as stored in SQLite and Redis (UTC, ISO 8601)."""
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def connect(path=None, init=True):

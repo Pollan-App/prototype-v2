@@ -5,7 +5,7 @@ import random
 import time
 from dataclasses import dataclass
 
-from . import store
+from . import keys, live, sessions
 from .errors import PollanError
 
 ANSWER_WINDOW = 10  # simulated students answer within this many seconds of a question opening
@@ -65,7 +65,7 @@ class Simulator:
         """Each simulated student receives the open question and schedules their answer."""
         question = None
         for email in self.users:
-            received = store.get_current_question(r, sid, email)
+            received = live.get_current_question(r, sid, email)
             if received is None:
                 continue
             question = received
@@ -81,7 +81,7 @@ class Simulator:
         if question is None:
             return
         for email in self.rng.sample(self.outsiders, min(self.outsiders_per_question, len(self.outsiders))):
-            if store.get_current_question(r, sid, email) is not None:  # must never happen
+            if live.get_current_question(r, sid, email) is not None:  # must never happen
                 raise AssertionError(f"outsider {email} received a question")
             self.pending.append(Event(t0 + self.rng.uniform(0.3, self.window), email, question["question_id"],
                                       self._pick(question), self.rng.randint(1, 100), "outsider"))
@@ -94,26 +94,26 @@ class Simulator:
 
 
 def deliver(r, sid, event):
-    """Send one simulated submission; returns the store's verdict."""
-    return store.submit_answer(r, sid, event.question_id, event.email, event.submission, event.fingerprint)
+    """Send one simulated submission; returns the verdict of live.submit_answer."""
+    return live.submit_answer(r, sid, event.question_id, event.email, event.submission, event.fingerprint)
 
 
 def run_simulation(db, r, sid, n_users, rng=None, window=None, log=print, tick=0.1):
     """Play simulated students in a running session until it ends, following the host's questions.
 
     The host drives the session (from the web dashboard); each time a new question opens, the
-    simulated students receive it and answer. Returns a Counter of what the store said.
+    simulated students receive it and answer. Returns a Counter of what submit_answer said.
     """
     sess = db.execute("SELECT group_name FROM sessions WHERE session_id = ? AND status = 'running'",
                       (sid,)).fetchone()
     if not sess:
         raise PollanError(f"session {sid} is not running")
-    simu = Simulator(store.group_members(db, sess["group_name"]), store.outsiders(db, sess["group_name"]),
+    simu = Simulator(sessions.group_members(db, sess["group_name"]), sessions.outsiders(db, sess["group_name"]),
                      n_users, rng=rng, window=window)
     log(f"session {sid}: {len(simu.users)} simulated students, waiting for the host to move through the questions")
     verdicts, current = collections.Counter(), None
     while True:
-        state = r.hgetall(store.k_state(sid))
+        state = r.hgetall(keys.state(sid))
         if not state or state.get("status") != "running":
             break
         now = time.monotonic()
@@ -125,5 +125,5 @@ def run_simulation(db, r, sid, n_users, rng=None, window=None, log=print, tick=0
         for event in simu.due(now):
             verdicts[deliver(r, sid, event)] += 1
         time.sleep(tick)
-    log(f"session {sid} ended. store verdicts: {dict(verdicts)}")
+    log(f"session {sid} ended. verdicts: {dict(verdicts)}")
     return verdicts

@@ -1,7 +1,7 @@
 import csv
 import random
 
-from pollan import exports, sim, store, summary as summaries
+from pollan import exports, live, polls, sessions, sim, summary as summaries
 from tests.test_store import qid
 
 
@@ -9,15 +9,15 @@ def finish(db, r, sid, answers_by_q, end_early_after=None):
     """Submit {position: {email: (submission, fp)}}, advancing through the questions, then end."""
     for pos in sorted(answers_by_q):
         for email, (sub, fp) in answers_by_q[pos].items():
-            assert store.submit_answer(r, sid, qid(db, pos), email, sub, fp) == store.OK
+            assert live.submit_answer(r, sid, qid(db, pos), email, sub, fp) == live.OK
         if pos == end_early_after:
             break
-        store.next_question(db, r, sid)
-    store.end_session(db, r, sid)
+        sessions.next_question(db, r, sid)
+    sessions.end_session(db, r, sid)
 
 
 def test_summary_scores_absentees_and_collisions(db, r, poll):
-    sid = store.start_session(db, r, poll, "CS101")
+    sid = sessions.start_session(db, r, poll, "CS101")
     finish(db, r, sid, {
         1: {"0@gmail.com": ([0], 10), "1@gmail.com": ([1], 10), "2@gmail.com": ([0], 30)},
         2: {"0@gmail.com": ([3], 10), "1@gmail.com": ([1], 11)},  # #mcq_1: either marked option is right
@@ -39,10 +39,10 @@ def test_summary_scores_absentees_and_collisions(db, r, poll):
 
 
 def test_ungraded_mcq_and_early_end(db, r):
-    poll = store.upload_poll(db, "# Ungraded\n1. Q\n- [ ] a\n- [ ] b\n2. Q2\n- [x] a\n", store.default_creator(db))
-    sid = store.start_session(db, r, poll, "CS101")
-    store.submit_answer(r, sid, qid_of(db, "Q"), "0@gmail.com", [0])
-    store.end_session(db, r, sid)  # ended during question 1
+    poll = polls.upload_poll(db, "# Ungraded\n1. Q\n- [ ] a\n- [ ] b\n2. Q2\n- [x] a\n", polls.default_creator(db))
+    sid = sessions.start_session(db, r, poll, "CS101")
+    live.submit_answer(r, sid, qid_of(db, "Q"), "0@gmail.com", [0])
+    sessions.end_session(db, r, sid)  # ended during question 1
     s = summaries.session_summary(db, sid)
     assert len(s["questions"]) == 1  # question 2 was never opened
     assert s["graded_total"] == 0  # nothing marked correct: ungraded
@@ -54,7 +54,7 @@ def qid_of(db, prompt):
 
 
 def test_csv_export(db, r, poll, tmp_path):
-    sid = store.start_session(db, r, poll, "CS101")
+    sid = sessions.start_session(db, r, poll, "CS101")
     finish(db, r, sid, {1: {"0@gmail.com": ([0], 1)}, 2: {"0@gmail.com": ([1], 1)},
                         3: {}, 4: {"0@gmail.com": ([0], 1)}, 5: {"0@gmail.com": ("Ada", 1)}},
            end_early_after=5)
@@ -70,7 +70,7 @@ def test_csv_export(db, r, poll, tmp_path):
 
 def test_simulator_respects_the_rules(db, r, poll):
     members = [m for m in (f"{i}@gmail.com" for i in range(50))]
-    sid = store.start_session(db, r, poll, "CS492")
+    sid = sessions.start_session(db, r, poll, "CS492")
     outsiders = ["host@gmail.com"]  # not in CS492
     rng = random.Random(1)
     simu = sim.Simulator(members, outsiders, 40, rng=rng)
@@ -81,16 +81,16 @@ def test_simulator_respects_the_rules(db, r, poll):
     assert all(0.3 <= e.t <= 10 for e in simu.pending)
     verdicts = [sim.deliver(r, sid, e) for e in simu.due(10.0)]
     assert simu.pending == []
-    assert verdicts.count(store.NOT_MEMBER) == 1 and set(verdicts) <= {store.OK, store.NOT_MEMBER}
-    assert store.live_stats(r, sid)["answered"] == len(answers)
+    assert verdicts.count(live.NOT_MEMBER) == 1 and set(verdicts) <= {live.OK, live.NOT_MEMBER}
+    assert live.live_stats(r, sid)["answered"] == len(answers)
 
 
 def test_simulator_late_events_are_rejected(db, r, poll):
-    sid = store.start_session(db, r, poll, "CS101")
+    sid = sessions.start_session(db, r, poll, "CS101")
     simu = sim.Simulator([f"{i}@gmail.com" for i in range(5)], [], 5, rng=random.Random(2), rate=1.0)
     simu.open_question(r, sid, 0.0)
-    store.next_question(db, r, sid)  # host moves on before anyone answered
-    assert {sim.deliver(r, sid, e) for e in simu.due(10.0)} == {store.CLOSED}
+    sessions.next_question(db, r, sid)  # host moves on before anyone answered
+    assert {sim.deliver(r, sid, e) for e in simu.due(10.0)} == {live.CLOSED}
 
 
 def test_frq_answers_use_the_word_list():
@@ -101,7 +101,7 @@ def test_frq_answers_use_the_word_list():
 
 
 def test_grading_every_question_type(db, r, poll):
-    sid = store.start_session(db, r, poll, "CS101")
+    sid = sessions.start_session(db, r, poll, "CS101")
     finish(db, r, sid, {
         1: {"0@gmail.com": ([0], 1), "1@gmail.com": ([1], 2)},
         2: {"0@gmail.com": ([1], 1), "1@gmail.com": ([3], 2), "2@gmail.com": ([0], 3)},  # #mcq_1: 1 or 3 is right
@@ -124,9 +124,9 @@ def test_grading_every_question_type(db, r, poll):
 
 
 def test_simulator_answers_every_type_validly(db, r, poll):
-    sid = store.start_session(db, r, poll, "CS101")
+    sid = sessions.start_session(db, r, poll, "CS101")
     simu = sim.Simulator([f"{i}@gmail.com" for i in range(5)], [], 5, rng=random.Random(4), rate=1.0, window=0.5)
     for position in range(1, 9):
         simu.open_question(r, sid, 0.0)
-        assert {sim.deliver(r, sid, e) for e in simu.due(10.0)} == {store.OK}, position
-        store.next_question(db, r, sid) if position < 8 else None
+        assert {sim.deliver(r, sid, e) for e in simu.due(10.0)} == {live.OK}, position
+        sessions.next_question(db, r, sid) if position < 8 else None

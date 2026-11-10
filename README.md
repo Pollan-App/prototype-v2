@@ -130,7 +130,7 @@ Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `s
 
 | Piece | Role |
 |---|---|
-| **Python** | `argparse` CLI, the store logic, simulated students, results and exports. |
+| **Python** | `argparse` CLI, the session and live-answer logic, simulated students, results and exports. |
 | **Starlette + uvicorn** | The web app: JSON endpoints plus websockets. |
 | **xlsxwriter** | Writes the Excel export (pure Python, no other dependencies). |
 | **Plain HTML/JS** | A student page and a host page in `pollan/static/`, no build step and no outside libraries (the router has no internet). |
@@ -182,7 +182,7 @@ The full DDL, with constraints, is in [pollan/schema.sql](pollan/schema.sql).
 
 ```
 pollan.py        CLI entry: init, close, seed, upload, serve, start, simulate, recover, sessions, export
-pollan/          config, schema.sql, db, parser, store (Redis + SQLite logic), web (the app), static/ (pages),
+pollan/          config, schema.sql, db, parser, polls, sessions, live (answers + host view), flush/flusher (Redis -> SQLite), keys (Redis key names), web (the app), static/ (pages),
                  redisctl (init/close), sim (simulated students), summary (results), exports (CSV and Excel)
 tests/           pytest suite
 seed/            sample_poll.md, users.sql (fake users), groups.sql

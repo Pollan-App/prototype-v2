@@ -8,7 +8,7 @@ import time
 import pytest
 from starlette.testclient import TestClient
 
-from pollan import sim, store, web
+from pollan import live, sim, web
 
 HOST = ("host@gmail.com", "67")
 
@@ -266,6 +266,6 @@ def test_simulator_follows_the_host(client, db_path, r):
         client.post(f"/api/host/sessions/{sid}/next", headers=host)
     t.join(10)
     assert not t.is_alive()
-    assert out["verdicts"][store.OK] > 5
+    assert out["verdicts"][live.OK] > 5
     s = client.get(f"/api/host/sessions/{sid}/summary", headers=host).json()
     assert s["session"]["status"] == "ended" and s["present"] >= 4

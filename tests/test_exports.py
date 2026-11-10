@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import redis
 
-from pollan import exports, redisctl, store, summary as summaries
+from pollan import exports, live, redisctl, sessions, summary as summaries
 from pollan.errors import PollanError
 from tests.test_store import qid
 
@@ -15,12 +15,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def run_session(db, r, poll, group="CS101"):
-    sid = store.start_session(db, r, poll, group)
-    store.submit_answer(r, sid, qid(db, 1), "0@gmail.com", [0], 5)
-    store.next_question(db, r, sid)
-    store.submit_answer(r, sid, qid(db, 2), "0@gmail.com", [1], 5)
-    store.submit_answer(r, sid, qid(db, 2), "1@gmail.com", [1], 6)
-    store.end_session(db, r, sid)  # ended during question 2
+    sid = sessions.start_session(db, r, poll, group)
+    live.submit_answer(r, sid, qid(db, 1), "0@gmail.com", [0], 5)
+    sessions.next_question(db, r, sid)
+    live.submit_answer(r, sid, qid(db, 2), "0@gmail.com", [1], 5)
+    live.submit_answer(r, sid, qid(db, 2), "1@gmail.com", [1], 6)
+    sessions.end_session(db, r, sid)  # ended during question 2
     return sid
 
 
@@ -41,7 +41,7 @@ def test_attendance_csv(db, r, poll, tmp_path):
 def test_list_sessions_and_export_any_session(db, r, poll, tmp_path):
     first = run_session(db, r, poll)
     second = run_session(db, r, poll)  # same group, same poll, later
-    rows = store.list_sessions(db)
+    rows = sessions.list_sessions(db)
     assert [s["session_id"] for s in rows] == [second, first]  # newest first
     assert rows[0]["present"] == 2 and rows[0]["total"] == 5 and rows[0]["title"] == "Test question"
     paths = exports.export_session(summaries.session_summary(db, first), tmp_path, ["results", "attendance"])  # the older one, after a newer one exists
@@ -101,7 +101,7 @@ def test_init_close_refuse_remote_hosts():
 
 
 def test_cli_close_refuses_while_a_session_runs(db_path, db, r, poll):
-    store.start_session(db, r, poll, "CS101")  # left running
+    sessions.start_session(db, r, poll, "CS101")  # left running
     db.close()
     done = subprocess.run([sys.executable, str(ROOT / "pollan.py"), "--db", str(db_path),
                            "--redis-url", "redis://127.0.0.1:6392/0", "close"],
@@ -164,11 +164,11 @@ def test_xlsx_workbook(db, r, poll, tmp_path):
 
 def test_xlsx_never_stores_formulas(db, r, poll, tmp_path):
     from openpyxl import load_workbook
-    sid = store.start_session(db, r, poll, "CS101")
+    sid = sessions.start_session(db, r, poll, "CS101")
     for _ in range(4):
-        store.next_question(db, r, sid)  # up to question 5, the free-response one
-    store.submit_answer(r, sid, qid(db, 5), "0@gmail.com", "=HYPERLINK(\"http://x\",\"hi\")", 5)
-    store.end_session(db, r, sid)
+        sessions.next_question(db, r, sid)  # up to question 5, the free-response one
+    live.submit_answer(r, sid, qid(db, 5), "0@gmail.com", "=HYPERLINK(\"http://x\",\"hi\")", 5)
+    sessions.end_session(db, r, sid)
     path = tmp_path / "f.xlsx"
     exports.write_xlsx(summaries.session_summary(db, sid), path)
     cells = [c for ws in load_workbook(path) for row in ws.iter_rows() for c in row if c.value]
@@ -192,21 +192,21 @@ def test_cli_export_xlsx_only(db_path, db, r, poll, tmp_path):
 
 def test_xlsx_session_with_nothing_asked(db, r, poll, tmp_path):
     from openpyxl import load_workbook
-    sid = store.start_session(db, r, poll, "CS101")
-    store.end_session(db, r, sid)
+    sid = sessions.start_session(db, r, poll, "CS101")
+    sessions.end_session(db, r, sid)
     path = tmp_path / "e.xlsx"
     exports.write_xlsx(summaries.session_summary(db, sid), path)
     assert load_workbook(path).sheetnames[:3] == ["Summary", "Results", "Attendance"]
 
 
 def test_csv_neutralises_formulas(db, r, poll, tmp_path):
-    sid = store.start_session(db, r, poll, "CS101")
+    sid = sessions.start_session(db, r, poll, "CS101")
     for _ in range(4):
-        store.next_question(db, r, sid)
+        sessions.next_question(db, r, sid)
     evil = ['=HYPERLINK("http://x","hi")', "+1", "-5", "@SUM(A1)"]
     for i, text in enumerate(evil):
-        store.submit_answer(r, sid, qid(db, 5), f"{i}@gmail.com", text, 5)
-    store.end_session(db, r, sid)
+        live.submit_answer(r, sid, qid(db, 5), f"{i}@gmail.com", text, 5)
+    sessions.end_session(db, r, sid)
     summary = summaries.session_summary(db, sid)
     rows = list(csv.DictReader(exports.render(summary, "results").decode().splitlines()))
     by_email = {row["email"]: row["Q5"] for row in rows}

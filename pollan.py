@@ -10,7 +10,7 @@ from pathlib import Path
 import redis
 import uvicorn
 
-from pollan import config, db as pdb, exports, redisctl, sim, store, summary, web
+from pollan import config, db as pdb, exports, polls, redisctl, sessions, sim, summary, web
 from pollan.errors import PollanError
 
 
@@ -42,12 +42,12 @@ def lan_address():
 
 def end_left_running(conn, r):
     """Boot recovery: flush and end every session a crash left running."""
-    for sid in store.recover(conn, r):
+    for sid in sessions.recover(conn, r):
         print(f"session {sid} was left running; flushed Redis and ended it")
 
 
 def upload_file(conn, file, creator):
-    poll_id = store.upload_poll(conn, Path(file).read_text(), creator or store.default_creator(conn))
+    poll_id = polls.upload_poll(conn, Path(file).read_text(), creator or polls.default_creator(conn))
     title = conn.execute("SELECT title FROM polls WHERE poll_id = ?", (poll_id,)).fetchone()[0]
     n = conn.execute("SELECT COUNT(*) FROM questions WHERE poll_id = ?", (poll_id,)).fetchone()[0]
     print(f"saved poll {title!r} with {n} questions")
@@ -62,7 +62,7 @@ def cmd_init(args):
 def cmd_close(args):
     if Path(args.db).exists():
         with closing(pdb.connect(args.db, init=False)) as conn:
-            running = store.running_session_ids(conn)
+            running = sessions.running_session_ids(conn)
         if running and not args.force:
             raise PollanError(f"session(s) {', '.join(map(str, running))} still running; end them first, or "
                                     "use --force (`pollan.py recover` or the next `serve` will end and flush them)")
@@ -103,7 +103,7 @@ def cmd_recover(args):
     r = make_redis(args)
     with open_db(args) as conn:
         end_left_running(conn, r)
-        print("nothing to recover" if not store.running_session_ids(conn) else "")
+        print("nothing to recover" if not sessions.running_session_ids(conn) else "")
 
 
 def cmd_serve(args):
@@ -136,7 +136,7 @@ def cmd_demo(args):
 def cmd_start(args):
     r = make_redis(args)
     with open_db(args) as conn:
-        sid = store.start_session(conn, r, store.poll_id_by_title(conn, args.title), args.group)
+        sid = sessions.start_session(conn, r, polls.poll_id_by_title(conn, args.title), args.group)
     print(f"session {sid} running for group {args.group!r}; the host controls it at /host of `pollan.py serve`")
 
 
@@ -145,7 +145,7 @@ def cmd_simulate(args):
     with open_db(args) as conn:
         sid = args.session
         if sid is None:
-            running = store.running_session_ids(conn)
+            running = sessions.running_session_ids(conn)
             if len(running) != 1:
                 raise PollanError("give a SESSION_ID: " + (
                     f"running sessions are {running}" if running else "no session is running"))
@@ -158,7 +158,7 @@ def cmd_simulate(args):
 
 def cmd_sessions(args):
     with open_db(args) as conn:
-        rows = store.list_sessions(conn)
+        rows = sessions.list_sessions(conn)
     if not rows:
         print("no sessions yet")
     for s in rows:
