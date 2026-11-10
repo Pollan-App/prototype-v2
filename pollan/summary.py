@@ -2,33 +2,7 @@
 import json
 from collections import Counter, defaultdict
 
-from .tally import tally
-
-
-def _is_correct(question, submission):
-    """True/False for graded questions, None when the question is not graded (frq, or nothing marked correct)."""
-    kind, correct = question["type"], question["correct"]
-    if kind == "frq" or not correct:
-        return None
-    picks = json.loads(submission)
-    if kind == "mcq":
-        return picks[0] in correct  # any of the marked options earns full credit
-    if kind == "msq":
-        return set(picks) == set(correct)
-    return picks == correct  # slider: the exact value; order: the exact order
-
-
-def _answer_text(question, submission):
-    """A submission as readable text for the exports."""
-    kind = question["type"]
-    if kind == "frq":
-        return submission
-    picks = json.loads(submission)
-    if kind == "slider":
-        return str(picks[0])
-    if kind == "order":
-        return " > ".join(question["options"][i] for i in picks)
-    return "; ".join(question["options"][i] for i in picks)
+from . import qtypes
 
 
 def session_summary(db, sid):
@@ -57,13 +31,15 @@ def session_summary(db, sid):
 
     for q in questions:
         given = by_question[q["question_id"]]
-        q["graded"] = q["type"] != "frq" and bool(q["correct"])
+        kind = qtypes.get(q["type"])
+        q["graded"] = kind.graded(q)
         q["n_answered"] = len(given)
         q["labels"] = q["counts"] = q["good"] = q["responses"] = None
-        if q["type"] == "frq":
+        bars = kind.tally(q, q["correct"], [a["submission"] for a in given.values()])
+        if bars is None:  # shown as a list of answers
             q["responses"] = [(email, a["submission"]) for email, a in sorted(given.items())]
         else:
-            q.update(tally(q, q["correct"], [json.loads(a["submission"]) for a in given.values()]))
+            q.update(bars)
 
     students = []
     fp_users = defaultdict(set)
@@ -77,9 +53,10 @@ def session_summary(db, sid):
             if a["fingerprint"] is not None:
                 fps[a["fingerprint"]] += 1
                 fp_users[a["fingerprint"]].add(m["email"])
-            if _is_correct(q, a["submission"]):
+            kind = qtypes.get(q["type"])
+            if q["graded"] and kind.is_correct(q, a["submission"]):
                 score += 1
-            texts[q["question_id"]] = _answer_text(q, a["submission"])
+            texts[q["question_id"]] = kind.text(q, a["submission"])
         students.append({"email": m["email"], "first_name": m["first_name"], "last_name": m["last_name"],
                          "name": f"{m['first_name']} {m['last_name']}",
                          "answered": answered, "score": score, "fingerprints": dict(fps), "answers": texts})

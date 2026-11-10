@@ -5,16 +5,11 @@ import random
 import time
 from dataclasses import dataclass
 
-from . import keys, live, sessions
+from . import keys, live, qtypes, sessions
 from .errors import PollanError
 
 ANSWER_WINDOW = 10  # simulated students answer within this many seconds of a question opening
 ANSWER_RATE = 0.9  # fraction of simulated students that answer a question
-
-WORDS = [
-    "apple", "river", "blue", "quantum", "garden", "pizza", "silver", "thunder", "pencil", "mountain",
-    "coffee", "violet", "rocket", "puzzle", "ocean", "lantern", "maple", "cactus", "whisper", "orbit",
-]
 
 
 @dataclass
@@ -44,23 +39,6 @@ class Simulator:
         # mostly the user's own device, occasionally something else
         return self.rng.randint(1, 100) if self.rng.random() < 0.05 else self.fingerprints[email]
 
-    def _pick(self, question):
-        kind = question["type"]
-        if kind == "mcq":
-            return [self.rng.randrange(len(question["options"]))]
-        if kind == "msq":
-            return self.rng.sample(range(len(question["options"])), self.rng.randint(1, len(question["options"])))
-        if kind == "slider":
-            lo, hi = question["options"]
-            return [self.rng.randint(lo, hi)]
-        if kind == "order":
-            ids = list(question["ids"])
-            if self.rng.random() < 0.4:
-                return sorted(ids)  # sometimes right
-            self.rng.shuffle(ids)
-            return ids
-        return " ".join(self.rng.sample(WORDS, self.rng.randint(1, 4)))
-
     def open_question(self, r, sid, t0):
         """Each simulated student receives the open question and schedules their answer."""
         question = None
@@ -72,11 +50,11 @@ class Simulator:
             if self.rng.random() >= self.rate:
                 continue  # this student does not answer
             t = t0 + self.rng.uniform(0.3, self.window)
-            self.pending.append(Event(t, email, received["question_id"], self._pick(received),
+            self.pending.append(Event(t, email, received["question_id"], qtypes.get(received["type"]).random_answer(self.rng, received),
                                       self._fingerprint(email), "answer"))
             if self.rng.random() < self.change_rate:
                 t2 = self.rng.uniform(t, t0 + self.window)
-                self.pending.append(Event(t2, email, received["question_id"], self._pick(received),
+                self.pending.append(Event(t2, email, received["question_id"], qtypes.get(received["type"]).random_answer(self.rng, received),
                                           self._fingerprint(email), "change"))
         if question is None:
             return
@@ -84,7 +62,7 @@ class Simulator:
             if live.get_current_question(r, sid, email) is not None:  # must never happen
                 raise AssertionError(f"outsider {email} received a question")
             self.pending.append(Event(t0 + self.rng.uniform(0.3, self.window), email, question["question_id"],
-                                      self._pick(question), self.rng.randint(1, 100), "outsider"))
+                                      qtypes.get(question["type"]).random_answer(self.rng, question), self.rng.randint(1, 100), "outsider"))
 
     def due(self, now):
         """Pop the events whose time has come, oldest first."""

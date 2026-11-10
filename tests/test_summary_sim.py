@@ -1,7 +1,7 @@
 import csv
 import random
 
-from pollan import exports, live, polls, sessions, sim, summary as summaries
+from pollan import exports, live, polls, qtypes, sessions, sim, summary as summaries
 from tests.test_store import qid
 
 
@@ -94,10 +94,9 @@ def test_simulator_late_events_are_rejected(db, r, poll):
 
 
 def test_frq_answers_use_the_word_list():
-    assert len(sim.WORDS) == 20
-    simu = sim.Simulator(["a@x"], [], 1, rng=random.Random(3))
-    text = simu._pick({"type": "frq", "options": []})
-    assert text and all(w in sim.WORDS for w in text.split())
+    assert len(qtypes.WORDS) == 20
+    text = qtypes.get("frq").random_answer(random.Random(3), {"type": "frq", "options": []})
+    assert text and all(w in qtypes.WORDS for w in text.split())
 
 
 def test_grading_every_question_type(db, r, poll):

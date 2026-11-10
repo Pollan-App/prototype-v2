@@ -2,9 +2,8 @@
 import json
 import logging
 
-from . import config, keys, sessions
+from . import keys, qtypes, sessions
 from .db import now
-from .tally import tally
 
 log = logging.getLogger("pollan")
 
@@ -27,41 +26,6 @@ def get_current_question(r, sid, email):
     return json.loads(state["question"])
 
 
-def _is_int(v):
-    return isinstance(v, int) and not isinstance(v, bool)
-
-
-def _normalise(question, submission):
-    """The stored form of a submission, or None if it is invalid for the question.
-
-    Everything except free response is stored as a JSON list: mcq [i], msq [i, j, ...], slider [value],
-    order [item index, ...] in the student's order.
-    """
-    kind = question["type"]
-    if kind == "frq":
-        if not isinstance(submission, str):
-            return None
-        text = submission.strip()
-        if not text or len(text) > config.FRQ_MAX_CHARS:
-            return None
-        return text
-    picks = [submission] if _is_int(submission) else submission
-    if not isinstance(picks, (list, tuple)) or not picks or not all(_is_int(p) for p in picks):
-        return None
-    if kind in ("mcq", "msq"):
-        if not all(0 <= p < len(question["options"]) for p in picks):
-            return None
-        if kind == "mcq" and len(set(picks)) != 1:
-            return None
-        return json.dumps(sorted(set(picks)))
-    if kind == "slider":
-        lo, hi = question["options"]
-        return json.dumps(list(picks)) if len(picks) == 1 and lo <= picks[0] <= hi else None
-    if kind == "order":
-        return json.dumps(list(picks)) if sorted(picks) == sorted(question["ids"]) else None
-    return None
-
-
 def submit_answer(r, sid, qid, email, submission, fingerprint=None):
     """Record a student's answer in Redis (last write wins). Returns OK, NOT_MEMBER, CLOSED or INVALID."""
     state = r.hgetall(keys.state(sid))
@@ -73,7 +37,8 @@ def submit_answer(r, sid, qid, email, submission, fingerprint=None):
     if str(qid) != state.get("current_question_id"):
         log.info("session %s: rejected late answer from %s for question %s", sid, email, qid)
         return CLOSED
-    stored = _normalise(json.loads(state["question"]), submission)
+    question = json.loads(state["question"])
+    stored = qtypes.get(question["type"]).normalise(question, submission)
     if stored is None:
         return INVALID
     r.hset(keys.answers(sid, qid), email, json.dumps(
@@ -101,10 +66,10 @@ def live_stats(r, sid, latest=8):
     correct = json.loads(state.get("correct") or "[]")
     out = {"question": question, "answered": len(answers), "total": r.scard(keys.members(sid)),
            "correct": correct, "counts": None, "responses": None}
-    if question["type"] != "frq":
-        bars = tally(question, correct, [json.loads(a["s"]) for a in answers.values()])
+    bars = qtypes.get(question["type"]).tally(question, correct, [a["s"] for a in answers.values()])
+    if bars is not None:
         out.update(bars)
-    else:
+    else:  # free response: the latest answers instead of bars
         newest = sorted(answers.items(), key=lambda kv: kv[1]["ts"], reverse=True)[:latest]
         out["responses"] = [(email, a["s"]) for email, a in newest]
     return out

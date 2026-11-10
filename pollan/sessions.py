@@ -3,10 +3,9 @@
 The live state of a running session sits in Redis (see `keys`); this module moves it in and out.
 """
 import json
-import random
 import sqlite3
 
-from . import keys
+from . import keys, qtypes
 from .db import now
 from .errors import PollanError
 from .flush import flush
@@ -107,13 +106,7 @@ def open_question(db, r, sid, qid):
     # what students receive: never the correct answers
     payload = {"question_id": qid, "position": q["position"], "type": q["type"],
                "prompt": q["prompt"], "options": json.loads(q["answers"])}
-    if q["type"] == "order":
-        # the items are stored in the correct order; students get them shuffled, each with its stored index
-        ids = list(range(len(payload["options"])))
-        while ids == sorted(ids):
-            random.shuffle(ids)
-        payload["ids"] = ids
-        payload["options"] = [payload["options"][i] for i in ids]
+    payload = qtypes.get(q["type"]).for_students(payload)
     # "correct" sits beside the student payload, in the host-only part of the state
     r.hset(keys.state(sid), mapping={"status": "running", "current_question_id": qid, "opened_at": ts,
                                   "question": json.dumps(payload), "correct": q["correct"] or "[]"})
