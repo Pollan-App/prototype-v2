@@ -54,6 +54,11 @@ function chart(labels, counts, good, scale, markCorrect = false) {
       style: `width:${(counts[i] / scale) * 100}%` })))));
 }
 
+// Free-response answers as a list: "name: text".
+function responseList(responses) {
+  return responses.map(([email, text]) => h('p', {}, h('span', { class: 'muted' }, shortName(email) + ': '), text));
+}
+
 function renderLive(view) {
   const s = view.session, live = view.live;
   const body = [h('h2', {}, `${s.title} · group ${s.group_name}`)];
@@ -64,8 +69,7 @@ function renderLive(view) {
       h('div', { class: 'big' }, q.prompt),
       h('p', { class: 'muted' }, `answered ${live.answered} / ${live.total} group members`));
     body.push(live.counts ? chart(live.labels, live.counts, live.good, Math.max(1, ...live.counts))
-      : h('div', {}, h('h2', {}, 'Latest responses'), live.responses.map(([email, text]) =>
-        h('p', {}, h('span', { class: 'muted' }, email.split('@')[0] + ': '), text))));
+      : h('div', {}, h('h2', {}, 'Latest responses'), responseList(live.responses)));
   }
   const last = live && live.question.position === s.n_questions;
   body.push(h('div', { class: 'row' },
@@ -95,7 +99,7 @@ async function summary() {
     h('h2', {}, `Q${q.position}. ${q.prompt} `, tagPill(q.type)), h('div', { class: 'muted' }, `${q.n_answered} answers`),
     q.counts ? [chart(q.labels, q.counts, q.graded ? q.good : [], q.n_answered || 1, true),
       !q.graded ? h('p', { class: 'muted' }, 'No correct answer marked: not scored.') : '']
-      : h('div', {}, q.responses.map(([email, text]) => h('p', {}, h('span', { class: 'muted' }, email.split('@')[0] + ': '), text)))));
+      : h('div', {}, responseList(q.responses))));
   const students = h('div', { class: 'scroll' }, h('table', {},
     h('thead', {}, h('tr', {}, ['student', 'email', `score (of ${s.graded_total})`, 'answered', 'fingerprints'].map(x => h('th', {}, x)))),
     h('tbody', {}, s.students.map(st => h('tr', { class: st.answered ? '' : 'muted' },
@@ -105,7 +109,7 @@ async function summary() {
   app.replaceChildren(
     h('div', { class: 'card' }, h('h2', {}, `${sess.title} · group ${sess.group_name} · session ${sess.session_id}`),
       h('p', {}, `${s.present} / ${s.total} took part, ${s.absent.length} absent`, sess.status === 'running' ? '  (still running)' : ''),
-      h('div', { class: 'chips' }, s.students.map(st => h('span', { class: 'chip' + (st.answered ? ' on' : ''), title: st.name }, st.email.split('@')[0]))),
+      h('div', { class: 'chips' }, s.students.map(st => h('span', { class: 'chip' + (st.answered ? ' on' : ''), title: st.name }, shortName(st.email)))),
       h('div', { class: 'row' },
         h('button', { onclick: () => download('results') }, 'Export results (CSV)'),
         h('button', { onclick: () => download('attendance') }, 'Export attendance (CSV)'),

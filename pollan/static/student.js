@@ -1,7 +1,7 @@
 const auth = makeAuth('pollan.student', 'user');
 const app = $('#app');
 const fp = fingerprint();
-let ws = null, current = null, picked = new Set(), box = null, sliderVal = null, ordered = [];
+let ws = null, current = null;  // current = the question message on screen, plus its input
 
 $('#logout').onclick = () => { auth.clear(); location.reload(); };
 
@@ -21,22 +21,18 @@ function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg))
 
 function submit() {
   const q = current.question;
-  let submission;
-  if (q.type === 'frq') submission = box.value;
-  else if (q.type === 'slider') {
-    if (sliderVal === null) return status(`Enter a whole number from ${q.options[0]} to ${q.options[1]}.`, 'warn');
-    submission = [sliderVal];
-  } else if (q.type === 'order') submission = ordered;
-  else {
-    submission = [...picked].sort((a, b) => a - b);
-    if (!submission.length) return status('Pick an option.', 'warn');
-  }
+  const { submission, error } = current.input.read();
+  if (error) return status(error, 'warn');
   send({ type: 'answer', question_id: q.question_id, submission, fingerprint: fp });
 }
 
-function choices(q) {
+// ---- one input per question type: input(q, mine) returns { node, read() }, and read() returns
+// { submission } for the server or { error } for the student. Add a type here and in qtypes.py. ----
+
+function choices(q, mine) {
   const multi = q.type === 'msq';
-  return h('div', {}, q.options.map((text, i) => {
+  let picked = new Set(Array.isArray(mine) ? mine : []);
+  const node = h('div', {}, q.options.map((text, i) => {
     const b = h('button', { class: 'option' + (picked.has(i) ? ' on' : ''), type: 'button', 'aria-pressed': String(picked.has(i)) }, text);
     b.onclick = () => {
       if (multi) picked.has(i) ? picked.delete(i) : picked.add(i);
@@ -48,12 +44,25 @@ function choices(q) {
     };
     return b;
   }));
+  return {
+    node,
+    read() {
+      const submission = [...picked].sort((a, b) => a - b);
+      return submission.length ? { submission } : { error: 'Pick an option.' };
+    },
+  };
+}
+
+function freeResponse(q, mine) {
+  const box = h('textarea', { rows: 4, maxlength: 512, placeholder: 'Your answer (up to 512 characters)' });
+  box.value = typeof mine === 'string' ? mine : '';
+  return { node: box, read: () => ({ submission: box.value }) };
 }
 
 // min on the left, max on the right, plus a number box for anyone who cannot use a slider
 function slider(q, mine) {
   const [lo, hi] = q.options;
-  sliderVal = Array.isArray(mine) ? mine[0] : Math.round((lo + hi) / 2);
+  let sliderVal = Array.isArray(mine) ? mine[0] : Math.round((lo + hi) / 2);
   const range = h('input', { type: 'range', min: lo, max: hi, step: 1, value: sliderVal, 'aria-label': `Slider from ${lo} to ${hi}` });
   const typed = h('input', { type: 'number', min: lo, max: hi, step: 1, value: sliderVal, id: 'typed', inputmode: 'numeric' });
   range.oninput = () => { sliderVal = Number(range.value); typed.value = sliderVal; typed.classList.remove('invalid'); };
@@ -64,15 +73,19 @@ function slider(q, mine) {
     typed.classList.toggle('invalid', !ok);
     if (ok) range.value = v;
   };
-  return h('div', {},
+  const node = h('div', {},
     h('div', { class: 'slider-row' }, h('strong', { class: 'end' }, lo), range, h('strong', { class: 'end' }, hi)),
     h('div', { class: 'slider-type' }, h('label', { for: 'typed' }, 'Or type a number:'), typed,
       h('span', { class: 'muted' }, `(${lo} to ${hi})`)));
+  return {
+    node,
+    read: () => sliderVal === null ? { error: `Enter a whole number from ${lo} to ${hi}.` } : { submission: [sliderVal] },
+  };
 }
 
 // blocks you drag into order; the arrow buttons do the same thing from the keyboard or a screen reader
 function orderList(q, mine) {
-  ordered = Array.isArray(mine) ? [...mine] : [...q.ids];
+  let ordered = Array.isArray(mine) ? [...mine] : [...q.ids];
   const list = h('div', { class: 'blocks' });
   const label = (id) => q.options[q.ids.indexOf(id)];
   function draw(focusId, focusDir) {
@@ -114,26 +127,20 @@ function orderList(q, mine) {
   list.addEventListener('pointerup', drop);
   list.addEventListener('pointercancel', drop);
   draw();
-  return h('div', {}, h('div', { class: 'muted' }, 'Drag the blocks into order, first at the top (or use the arrow buttons).'), list);
+  const node = h('div', {}, h('div', { class: 'muted' }, 'Drag the blocks into order, first at the top (or use the arrow buttons).'), list);
+  return { node, read: () => ({ submission: ordered }) };
 }
+
+const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList };
 
 function question(msg) {
   const q = msg.question;
   if (current && current.question.question_id === q.question_id) return;  // keep what they are typing
-  current = msg;
-  picked = new Set(Array.isArray(msg.my_answer) ? msg.my_answer : []);
-  let input;
-  if (q.type === 'mcq' || q.type === 'msq') input = choices(q);
-  else if (q.type === 'slider') input = slider(q, msg.my_answer);
-  else if (q.type === 'order') input = orderList(q, msg.my_answer);
-  else {
-    box = h('textarea', { rows: 4, maxlength: 512, placeholder: 'Your answer (up to 512 characters)' });
-    box.value = typeof msg.my_answer === 'string' ? msg.my_answer : '';
-    input = box;
-  }
+  const input = inputs[q.type](q, msg.my_answer);
+  current = { ...msg, input };
   show(h('div', { class: 'card' },
     h('div', { class: 'qhead' }, h('span', { class: 'muted' }, `Question ${q.position}`), tagPill(q.type)),
-    h('div', { class: 'question' }, q.prompt), input,
+    h('div', { class: 'question' }, q.prompt), input.node,
     h('div', { class: 'row' }, h('button', { onclick: submit }, msg.my_answer ? 'Change answer' : 'Submit')),
     h('div', { id: 'status', class: 'status muted' },
       msg.my_answer ? 'Your answer is saved. You can change it until the question closes.' : '')));
