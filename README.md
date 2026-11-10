@@ -19,7 +19,7 @@ What the mockup demonstrates:
 
 ## Installation and testing
 
-Requirements: Python 3 and a Redis-compatible server (Redis or Valkey).
+Prereqs: Python 3 and a Redis-compatible server (Redis or Valkey).
 
 ```
 python -m venv .venv && source .venv/bin/activate
@@ -32,15 +32,22 @@ pytest
 ### Commands
 Run them as `python pollan.py <command>`; `python pollan.py <command> --help` lists a command's options. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).
 
-- `demo` does `init`, `seed`, `upload seed/sample_poll.md` and `serve`, skipping steps already done.
-- `init` starts Redis in the background with the append-only file on (data and log in `redis-data/`); it does nothing if a server is already running there, and warns if that one has no append-only file. `close` stops it, and refuses while a session is running unless you pass `--force`.
-- `seed` loads the fake users and groups from `seed/` (groups `CS492` with all 50 users, `CS101` with users 0-4). It does nothing if users already exist.
-- `upload FILE.md` parses the md and saves the poll. It errors if the file has no heading or a poll with that title exists.
-- `serve` runs the web app and prints the two addresses (default `0.0.0.0:8000`, so phones on the network can reach it). Ctrl+C stops it. It first ends and flushes any session left running.
-- `start "TITLE" --group NAME` starts a session from the terminal (the host can also do this in the web app); `simulate [SESSION_ID] [--users N]` plays simulated students in it until it ends.
-- `sessions` lists every session. `export SESSION_ID [--results] [--attendance] [--xlsx]` writes a session's files to `exports/` (both CSVs unless you pick; `--xlsx` is the Excel workbook).
-- `recover` ends sessions left running by a crash and flushes Redis, without starting the server.
-- `nuke [--yes]` **deletes everything** to start from zero: the SQLite file (and its `-wal`/`-shm`), every key in Redis, and `redis-data/`. It asks you to type `nuke` first unless `--yes`, and leaves `exports/` alone. Stop `serve` first, then run `demo` again.
+| Command                                                 | What it does                                                                                                                                                                                                                                        |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `demo`                                                  | Does `init`, `seed`, `upload seed/sample_poll.md` and `serve`, skipping steps already done.                                                                                                                                                         |
+| `nuke [--yes]`                                          | **Deletes everything** to start from zero: the SQLite file (and its `-wal`/`-shm`), every key in Redis, and `redis-data/`. It asks you to type `nuke` first unless `--yes`, and leaves `exports/` alone. Stop `serve` first, then run `demo` again. |
+|                                                         |                                                                                                                                                                                                                                                     |
+| `init`                                                  | Starts Redis in the background with the append-only file on (data and log in `redis-data/`). Does nothing if a server is already running there, and warns if that one has no append-only file.                                                      |
+| `close`                                                 | Stops Redis. Refuses while a session is running unless you pass `--force`.                                                                                                                                                                          |
+| `recover`                                               | Ends sessions left running by a crash and flushes Redis, without starting the server.                                                                                                                                                               |
+| `serve`                                                 | Runs the web app and prints the two addresses (default `0.0.0.0:8000`, so phones on the network can reach it). Ctrl+C stops it. It first ends and flushes any session left running.                                                                 |
+|                                                         |                                                                                                                                                                                                                                                     |
+| `start "TITLE" --group NAME`                            | Starts a session from the terminal (the host can also do this in the web app).                                                                                                                                                                      |
+| `simulate [SESSION_ID] [--users N]`                     | Plays simulated students in a session until it ends.                                                                                                                                                                                                |
+| `seed`                                                  | Loads the fake users and groups from `seed/` (groups `CS492` with all 50 users, `CS101` with users 0-4). Does nothing if users already exist.                                                                                                       |
+| `upload FILE.md`                                        | Parses the md and saves the poll. Errors if the file has no heading or a poll with that title exists.                                                                                                                                               |
+| `sessions`                                              | Lists every session.                                                                                                                                                                                                                                |
+| `export SESSION_ID [--results] [--attendance] [--xlsx]` | Writes a session's files to `exports/` (both CSVs unless you pick; `--xlsx` is the Excel workbook).                                                                                                                                                 |
 
 Global flags go before the command: `--db PATH` and `--redis-url URL`. Environment variables: `POLLAN_DB`, `POLLAN_REDIS`, `POLLAN_REDIS_DIR`, `POLLAN_FLUSH`, `POLLAN_EXPORTS`. The SQLite file defaults to `pollan.db`.
 
