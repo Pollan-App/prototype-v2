@@ -1,7 +1,7 @@
 # Pollan database mockup
 
 > [!NOTE]
-> This started as a rough, heavily AI-assisted draft and has since been cleaned up into small modules (see *Code* below). It is still a mockup of the database side of Pollan, not the finished product.
+> This started as a rough, heavily AI-assisted draft and has since been cleaned up into small modules (see [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)). It is still a mockup of the database side of Pollan, not the finished product.
 
 ## Purpose
 Pollan is a classroom polling application: a host runs a poll, students answer from their own devices, and the host watches the results arrive live. This repository is a mockup of its **database side**, wrapped in a small web app so it can be demoed on real devices. It tests how answers flow through Redis (fast, live) into SQLite (permanent), and how the host sees live and final results.
@@ -133,61 +133,7 @@ Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `s
 | **SQLite** | Permanent storage (foreign keys on, WAL mode). |
 | **pytest + fakeredis** | The test suite. |
 
-### SQLite schema
-
-The tables are `users`, `polls`, `questions`, `groups`, `sessions`, `session_questions` and `answers`; the full DDL, with constraints and comments, is in [pollan/schema.sql](pollan/schema.sql).
-
-`questions.type` is one of `mcq`, `msq`, `frq`, `slider`, `order`. A submission is a JSON list of option indexes (`mcq`/`msq`), `[value]` (`slider`), the item indexes in the student's order (`order`), or the raw text (`frq`).
-
-The schema is only created if missing, so a `pollan.db` made before these types existed keeps the old `type` constraint: run `python pollan.py nuke` once, then `demo`.
-
-### Redis keys
-
-Per session: `state` (hash), `members` (set), one `answers` hash per question, `dirty` (set) and `events` (pub/sub); plus one `auth:{token}` string per login. Their contents are documented in [pollan/keys.py](pollan/keys.py), which is also the only place key names are built.
-
-### Web endpoints
-
-| What it is| What it does |
-|---|---|
-| `GET /`, `GET /host` | The student and host pages. |
-| `POST /api/login`, `GET /api/me` | Sign in with a seeded account and get a token. |
-| `WS /ws/student?token=` | Server sends `waiting`, `question`, `ended` and `ack`; the student sends `answer`. |
-| `WS /ws/host/{id}?token=` | Pushes the host's live view whenever it changes. |
-| `GET /api/host/overview`, `POST /api/host/sessions` | Polls, groups and sessions; start a session. |
-| `GET /api/host/sessions/{id}` (`/summary`, `/export/results`, `/export/attendance`, `/export/xlsx`), `POST .../next`, `POST .../end` | Run a session and read its results. |
-
-### Code
-
-```
-pollan.py            the command line (argument parsing and one small function per command)
-pollan/
-  errors.py          PollanError: a problem the user can fix
-  config.py, db.py   settings; opening SQLite, seeding, timestamps
-  schema.sql         the SQLite tables
-  parser.py          poll markdown -> questions
-  qtypes.py          the question types: validate, grade, show and tally an answer (one class per type)
-  keys.py            Redis key names and how entries inside them are encoded
-  polls.py           saving a poll
-  sessions.py        starting, advancing and ending a session; finding sessions
-  live.py            while a question is open: fetching it, answering, the host's live view
-  flush.py           Redis -> SQLite copy;   flusher.py  the background thread that runs it every 2 s
-  summary.py         a session's results, from SQLite;   exports.py  the CSV and Excel files
-  sim.py             simulated students;   redisctl.py  start/stop a local Redis
-  web.py             the web app: pages, static files, start-up (see its docstring)
-  routes.py, sockets.py, hub.py, auth.py, context.py   the web app's HTTP, websockets, live wake-ups, logins
-  static/            the student and host pages (no build step)
-seed/                sample_poll.md, users.sql (fake users), groups.sql
-tests/               pytest suite
-```
-
-Modules only import from modules above them in this order, so nothing low-level depends on the web or the CLI: `errors`, `config`, `db`, `keys`, `qtypes`, `parser`, then `polls`, `flush`, `sessions`, `live`, `flusher`, then `summary`, `exports`, `sim`, then the web modules and `pollan.py`.
-
-### Adding a question type
-
-1. A class in [pollan/qtypes.py](pollan/qtypes.py) (how an answer is validated, graded, shown as text, tallied, and randomly generated for the simulator), registered in `TYPES`.
-2. A `#tag` and its parsing rules in [pollan/parser.py](pollan/parser.py).
-3. An input in [pollan/static/student.js](pollan/static/student.js) (`inputs`), and, if it is not a set of bars or a list of answers, a view in [pollan/static/host.js](pollan/static/host.js).
-4. Add it to `schema.sql`'s `type` constraint and to `tests/test_qtypes.py`.
+For how the code is organised, how Redis is used, the database schema and the web endpoints, see [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
 ## Design choices
 
@@ -223,17 +169,3 @@ This is a rough demo of the database side, not a finished or secure product.
 - **Limited content.** No media on questions, no LaTeX rendering (stored as raw text), and free-response answers are never graded. Slider and order questions are all-or-nothing: no partial credit for being close.
 - **`nuke` is irreversible.** It deletes the SQLite file and all Redis data with no backup. CSVs already in `exports/` are kept.
 - **Tests are not exhaustive.** They use `fakeredis`, so real-Redis behaviour is only covered by the one `init`/`close` test.
-
-## TODOs
-Ideas for new versions:
-
-- [ ] Real password hashing and tokens that don't travel in URLs (plus HTTPS if it ever leaves the private network).
-- [ ] FingerprintJS vendored locally, replacing the stand-in fingerprint.
-- [ ] Snapshot the group roster when a session starts, so old absentee lists don't change.
-- [ ] Resume a session after a crash instead of force-ending it.
-- [ ] Upload polls from the web app instead of the terminal.
-- [ ] Media on questions and LaTeX rendering.
-- [ ] Grading of free-response answers.
-- [ ] Polls that don't need a group.
-- [ ] Even more question types (matching, image answers)
-- [ ] An Obsidian plugin to quickly make the polls and options for them
