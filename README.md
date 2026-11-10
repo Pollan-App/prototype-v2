@@ -1,7 +1,7 @@
 # Pollan database mockup
 
 > [!NOTE]
-> This started as a rough, heavily AI-assisted draft and has since been cleaned up into small modules (see [docs/IMPLEMENTATION.md](IMPLEMENTATION.md)). It is still a mockup of the database side of Pollan, not the finished product.
+> This is a heavily AI-assisted draft representative of what we want to see the final product be like, not a finished product. See [IMPLEMENTATION.md](IMPLEMENTATION.md) for implementation details.
 
 ## Purpose
 Pollan is a classroom polling application: a host runs a poll, students answer from their own devices, and the host watches the results arrive live. This repository is a mockup of its **database side**, wrapped in a small web app so it can be demoed on real devices. It tests how answers flow through Redis (fast, live) into SQLite (permanent), and how the host sees live and final results.
