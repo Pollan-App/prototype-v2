@@ -7,10 +7,11 @@ from .hub import Hub
 
 
 class AppContext:
-    def __init__(self, db_path, r):
+    def __init__(self, db_path, r, student_url=None):
         self.db_path, self.r = db_path, r
+        self.student_url = student_url  # the address students open, shown on the pages (None: the page's own)
         self.hub = Hub(r)
-        self.auth = Auth(r, self.db)
+        self.auth = Auth(self.db)
 
     def db(self):
         """A fresh SQLite connection, closed when the `with` block ends (handlers run in worker threads)."""

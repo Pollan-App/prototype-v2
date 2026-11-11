@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config
+from .security import hash_password
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 
@@ -28,5 +29,10 @@ def seed(conn, users_sql=None, groups_sql=None):
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
         return False
     conn.executescript((users_sql or config.USERS_SQL).read_text())
+    # the seed file holds the demo passwords in plain text; only their hashes are kept
+    with conn:
+        conn.executemany("UPDATE users SET hashed_pass = ? WHERE email = ?",
+                         [(hash_password(row["hashed_pass"]), row["email"])
+                          for row in conn.execute("SELECT email, hashed_pass FROM users").fetchall()])
     conn.executescript((groups_sql or config.GROUPS_SQL).read_text())
     return True

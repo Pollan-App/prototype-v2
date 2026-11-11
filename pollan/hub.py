@@ -1,24 +1,34 @@
-"""Wakes websocket handlers when something happens in a session (via Redis pub/sub).
+"""Wakes websocket handlers when something happens in a session (via Redis pub/sub), and tracks open sockets.
 
-One listener thread reads every session's events channel and turns each event into an asyncio wake-up
-for the sockets that care about it; the sockets then read the current state themselves.
+One listener thread reads every session's events channel and turns each event into an asyncio wake-up for the
+sockets that care about it; the sockets then read the current state themselves. Because the events go through
+Redis, answers from another process (`pollan.py simulate`) wake the host's page too.
+
+The hub also knows, for this server process, which students have a socket open in each session (the host's
+"connected" count) and which sockets belong to each login (so logging out closes them).
 """
 import asyncio
 import collections
 import json
+import logging
 import threading
 from contextlib import contextmanager
 
 from . import keys
 
+log = logging.getLogger("pollan")
+
 PUSH_PAUSE = 0.1  # coalesces bursts of events into one push
+STUDENT_EVENTS = {"question_changed", "ended"}  # students are not woken by each other's answers
 
 
 class Hub:
     def __init__(self, r):
         self.r = r
         self.hosts = collections.defaultdict(set)  # session id -> asyncio.Events of host sockets
-        self.students = set()  # asyncio.Events of every student socket
+        self.students = collections.defaultdict(set)  # session id -> asyncio.Events of student sockets
+        self.connected = collections.defaultdict(collections.Counter)  # session id -> email -> open sockets
+        self.sockets = collections.defaultdict(set)  # token hash -> websockets opened with that login
         self.loop = None
         self._halt = threading.Event()
         self._thread = None
@@ -51,11 +61,17 @@ class Hub:
             ps.close()
 
     def _wake(self, sid, event):
+        self.wake_hosts(sid)
+        if event in STUDENT_EVENTS:
+            for ev in self.students.get(sid, ()):
+                ev.set()
+
+    def wake_hosts(self, sid):
         for ev in self.hosts.get(sid, ()):
             ev.set()
-        if event != "answer":  # students only care about question changes and the end
-            for ev in self.students:
-                ev.set()
+
+    def connected_emails(self, sid):
+        return set(self.connected.get(sid, ()))
 
     @contextmanager
     def host(self, sid):
@@ -67,13 +83,37 @@ class Hub:
             self.hosts[sid].discard(ev)
 
     @contextmanager
-    def student(self):
+    def student(self, sid, email):
         ev = asyncio.Event()
-        self.students.add(ev)
+        self.students[sid].add(ev)
+        self.connected[sid][email] += 1
+        self.wake_hosts(sid)  # the connected count changed
         try:
             yield ev
         finally:
-            self.students.discard(ev)
+            self.students[sid].discard(ev)
+            self.connected[sid][email] -= 1
+            if self.connected[sid][email] <= 0:
+                del self.connected[sid][email]
+            self.wake_hosts(sid)
+
+    @contextmanager
+    def track(self, token_hash, ws):
+        self.sockets[token_hash].add(ws)
+        try:
+            yield
+        finally:
+            self.sockets[token_hash].discard(ws)
+            if not self.sockets[token_hash]:
+                del self.sockets[token_hash]
+
+    async def kick(self, token_hash, code=4401):
+        """Close every socket opened with this login (after a logout)."""
+        for ws in list(self.sockets.pop(token_hash, ())):
+            try:
+                await ws.close(code)
+            except Exception:  # already gone
+                pass
 
 
 async def wait_for(ev, timeout):

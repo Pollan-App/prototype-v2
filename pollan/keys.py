@@ -1,12 +1,15 @@
 """Redis key names (all per session) and how entries inside them are encoded.
 
     session:{id}:state             hash   status, current_question_id, opened_at, question (JSON, no correct
-                                          answers), correct (host-only)
-    session:{id}:members           set    emails allowed to receive questions and answer
+                                          answers), correct (host-only), open ("1" if the session has no group)
+    session:{id}:members           set    emails allowed to receive questions and answer (unused when open)
     session:{id}:q:{qid}:answers   hash   email -> JSON {"s": submission, "ts": ..., "fp": ...}
     session:{id}:dirty             set    "qid:email" entries changed since the last flush
-    session:{id}:events            pubsub question_changed / answer / ended
-    auth:{token}                   string login tokens (see web)
+    session:{id}:fp:{fingerprint}  set    emails seen on that device in this session
+    session:{id}:alerts            list   JSON shared-device alerts, oldest first (see live.check_device)
+    session:{id}:events            pubsub question_changed / answer / alert / ended
+
+Logins live in SQLite (the tokens table), not here.
 """
 
 
@@ -43,6 +46,14 @@ def dirty_entry(qid, email):
 def parse_dirty_entry(entry):
     qid, email = entry.split(":", 1)
     return int(qid), email
+
+
+def device(sid, fingerprint):
+    return f"session:{sid}:fp:{fingerprint}"
+
+
+def alerts(sid):
+    return f"session:{sid}:alerts"
 
 
 def events(sid):

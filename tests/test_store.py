@@ -3,7 +3,7 @@ import json
 import pytest
 
 from pollan import config, flush, flusher, keys, live, polls, sessions
-from pollan.errors import PollanError
+from pollan.errors import Conflict, Invalid, NotFound, PollanError
 from pollan.live import CLOSED, INVALID, NOT_MEMBER, OK
 from tests.conftest import TEMPLATE
 
@@ -123,8 +123,8 @@ def test_live_stats(db, r, session):
     live.submit_answer(r, session, q1, "1@gmail.com", [0])
     live.submit_answer(r, session, q1, "2@gmail.com", [3])
     live.submit_answer(r, session, q1, "2@gmail.com", [1])  # changed: counted once, as the last choice
-    s = live.live_stats(r, session)
-    assert s["counts"] == [2, 1, 0, 0] and s["answered"] == 3 and s["total"] == 5
+    s = live.live_stats(db, r, session)
+    assert s["counts"] == [2, 1, 0, 0] and s["total_responses"] == 3 and s["roster_size"] == 5
 
 
 def test_live_stats_frq_lists_latest(db, r, session):
@@ -133,8 +133,8 @@ def test_live_stats_frq_lists_latest(db, r, session):
     q4 = qid(db, 5)
     live.submit_answer(r, session, q4, "0@gmail.com", "first")
     live.submit_answer(r, session, q4, "1@gmail.com", "second")
-    s = live.live_stats(r, session)
-    assert s["counts"] is None and s["responses"][0] == ("1@gmail.com", "second")
+    s = live.live_stats(db, r, session)
+    assert s["counts"] is None and s["responses"][0] == ["1@gmail.com", "second"]
 
 
 # --- switching / ending --------------------------------------------------------------------
@@ -149,10 +149,14 @@ def test_next_question_flushes_and_records_timing(db, r, session):
     assert db.execute("SELECT current_question_id FROM sessions").fetchone()[0] == q2
 
 
-def test_last_next_ends_session_and_cleans_redis(db, r, session):
+def test_last_question_has_no_next_and_end_cleans_redis(db, r, session):
     live.submit_answer(r, session, qid(db, 1), IN, [0])
-    results = [sessions.next_question(db, r, session) for _ in range(8)]
-    assert results[-1] is None
+    results = [sessions.next_question(db, r, session) for _ in range(7)]
+    assert results[-1] == qid(db, 8)
+    with pytest.raises(Conflict, match="end the session"):
+        sessions.next_question(db, r, session)
+    assert db.execute("SELECT status FROM sessions").fetchone()[0] == "running"
+    sessions.end_session(db, r, session)
     s = db.execute("SELECT * FROM sessions").fetchone()
     assert s["status"] == "ended" and s["end_time"] and s["current_question_id"] is None
     assert db.execute("SELECT COUNT(*) FROM session_questions WHERE closed_at IS NULL").fetchone()[0] == 0
@@ -249,7 +253,7 @@ def test_slider_validation_and_tally(db, r, session):
     assert live.submit_answer(r, session, q7, IN, [21]) == OK
     assert live.submit_answer(r, session, q7, "1@gmail.com", 21) == OK
     assert live.submit_answer(r, session, q7, "2@gmail.com", [20]) == OK
-    s = live.live_stats(r, session)
+    s = live.live_stats(db, r, session)
     assert len(s["counts"]) == 31 and s["counts"][21] == 2 and s["counts"][20] == 1
     assert s["good"] == [21] and s["labels"][21] == "21"
 
@@ -265,5 +269,129 @@ def test_order_is_shuffled_and_graded_by_exact_order(db, r, session):
     assert live.submit_answer(r, session, q8, IN, [0, 0, 1, 2]) == INVALID
     assert live.submit_answer(r, session, q8, IN, [0, 1, 2, 3]) == OK
     assert live.submit_answer(r, session, q8, "1@gmail.com", [1, 0, 2, 3]) == OK
-    s = live.live_stats(r, session)
+    s = live.live_stats(db, r, session)
     assert s["counts"] == [1, 1] and s["good"] == [0]
+
+
+# --- resuming after a crash ------------------------------------------------------------------
+
+def test_resume_keeps_a_running_session_going(db, r, session):
+    live.submit_answer(r, session, qid(db, 1), IN, [2])
+    assert sessions.resume(db, r) == [session]
+    assert db.execute("SELECT status FROM sessions").fetchone()[0] == "running"
+    assert live.get_current_question(r, session, IN)["question_id"] == qid(db, 1)
+    assert live.my_answer(r, session, qid(db, 1), IN) == "[2]"
+
+
+def test_resume_rebuilds_redis_from_sqlite(db, r, session):
+    sessions.next_question(db, r, session)
+    live.submit_answer(r, session, qid(db, 2), IN, [1], "dev-a")
+    live.submit_answer(r, session, qid(db, 2), "1@gmail.com", [3], "dev-a")
+    flush.flush(db, r, session)
+    live.submit_answer(r, session, qid(db, 2), "2@gmail.com", [0])  # never flushed: lost with Redis
+    r.flushall()
+    assert sessions.resume(db, r) == [session]
+    q = live.get_current_question(r, session, IN)
+    assert q["question_id"] == qid(db, 2) and q["total"] == 8  # the same question, members restored
+    assert live.get_current_question(r, session, OUT) is None
+    assert live.my_answer(r, session, qid(db, 2), IN) == "[1]"  # flushed answers are back
+    stats = live.live_stats(db, r, session)
+    assert stats["total_responses"] == 2 and stats["roster_size"] == 5
+    assert live.shared_devices(r, session) == [{"fingerprint": "dev-a", "emails": [IN, "1@gmail.com"]}]
+    assert live.submit_answer(r, session, qid(db, 2), "2@gmail.com", [0]) == OK
+
+
+def test_resume_reopens_a_question_left_half_switched(db, r, session):
+    r.hset(keys.state(session), "current_question_id", "")  # crashed between closing q1 and opening q2
+    sessions.resume(db, r)
+    assert live.get_current_question(r, session, IN)["question_id"] == qid(db, 1)
+
+
+def test_ensure_live_does_nothing_while_redis_is_fine(db, r, session):
+    assert sessions.ensure_live(db, r, session) is False
+    r.flushall()
+    assert sessions.ensure_live(db, r, session) is True
+
+
+# --- sessions with no group --------------------------------------------------------------------
+
+def test_open_session_takes_every_user(db, r, poll):
+    sid = sessions.start_session(db, r, poll, None)
+    assert sessions.find_running_session(db, OUT) == sid and sessions.may_join(db, sid, OUT)
+    assert live.get_current_question(r, sid, OUT) is not None
+    assert live.submit_answer(r, sid, qid(db, 1), OUT, [0]) == OK
+    stats = live.live_stats(db, r, sid, connected={IN})
+    assert [p["email"] for p in stats["roster"]] == [IN, OUT] and stats["total_responses"] == 1
+    other = sessions.start_session(db, r, poll, "")  # several open sessions may run at once
+    assert sessions.find_running_session(db, OUT) == other
+    sessions.end_session(db, r, sid)
+    from pollan.summary import session_summary
+    s = session_summary(db, sid)
+    assert s["open"] and s["total"] == s["present"] == 1 and s["absent"] == []
+    assert [x["group_name"] for x in sessions.list_sessions(db)] == [None, None]
+
+
+def test_start_needs_a_poll_with_questions(db, r, poll):
+    with pytest.raises(NotFound):
+        sessions.start_session(db, r, 999, "CS101")
+    with pytest.raises(NotFound):
+        sessions.start_session(db, r, poll, "nope")
+    for q in polls.list_questions(db, poll):
+        polls.delete_question(db, q["question_id"])
+    with pytest.raises(Conflict, match="no questions"):
+        sessions.start_session(db, r, poll, "CS101")
+
+
+# --- devices ---------------------------------------------------------------------------------
+
+def test_shared_device_alerts_once_per_pairing(db, r, session):
+    assert live.check_device(r, session, IN, "dev") is True
+    assert live.check_device(r, session, "1@gmail.com", "dev") is True
+    assert live.check_device(r, session, "1@gmail.com", "dev") is True  # seen before: no new alert
+    assert live.alerts(r, session) == [{"type": "fingerprint_alert", "fingerprint": "dev", "email": "1@gmail.com",
+                                        "also_seen_as": [IN], "blocked": False}]
+    assert live.alerts(r, session, 1) == []
+
+
+def test_block_policy_refuses_the_second_student(db, r, session):
+    assert live.check_device(r, session, IN, "dev", policy="block")
+    assert not live.check_device(r, session, "1@gmail.com", "dev", policy="block")
+    assert live.alerts(r, session)[0]["blocked"] is True
+    assert live.shared_devices(r, session) == []  # the blocked student was never let on
+
+
+# --- editing questions -----------------------------------------------------------------------
+
+def test_edit_and_delete_unused_questions(db, r, poll):
+    q1 = qid(db, 1)
+    q = polls.update_question(db, q1, {"prompt": "First letter?", "options": ["A", "B"], "correct": [0, 1]})
+    assert q["prompt"] == "First letter?" and q["options"] == ["A", "B"] and q["type"] == "mcq"
+    q = polls.update_question(db, q1, {"type": "frq", "correct": None})
+    assert q["options"] == [] and q["correct"] is None
+    with pytest.raises(Invalid, match="slider"):
+        polls.update_question(db, q1, {"type": "slider", "options": [0, 500], "correct": [1]})
+    with pytest.raises(Invalid, match="prompt"):
+        polls.update_question(db, q1, {"prompt": "  "})
+    with pytest.raises(Invalid, match="cannot change"):
+        polls.update_question(db, q1, {"poll_id": 3})
+    polls.delete_question(db, qid(db, 8))
+    assert len(polls.list_questions(db, poll)) == 7
+    with pytest.raises(NotFound):
+        polls.get_question(db, 12345)
+
+
+def test_used_questions_cannot_change(db, r, session):
+    with pytest.raises(Conflict, match="used in a session"):
+        polls.update_question(db, qid(db, 1), {"prompt": "x"})
+    sessions.end_session(db, r, session)
+    with pytest.raises(Conflict):
+        polls.delete_question(db, qid(db, 1))  # asked once: part of the record for good
+    polls.delete_question(db, qid(db, 5))  # never asked, and its poll is no longer running
+
+
+def test_upload_errors_have_http_statuses(db):
+    with pytest.raises(Invalid, match="line 2"):
+        polls.upload_poll(db, "# T\nstray\n", "host@gmail.com")
+    with pytest.raises(Conflict, match="already exists"):
+        polls.upload_poll(db, TEMPLATE.read_text(), "host@gmail.com")
+        polls.upload_poll(db, TEMPLATE.read_text(), "host@gmail.com")

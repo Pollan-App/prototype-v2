@@ -47,15 +47,16 @@ def page(name):
 
 
 async def on_error(request, exc):
-    return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"error": str(exc)}, status_code=exc.status)
 
 
 async def on_http_error(request, exc):
     return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
 
-def create_app(db_path, r, flush_interval=None):
-    ctx = AppContext(db_path, r)
+def create_app(db_path, r, flush_interval=None, student_url=None):
+    """The app. `student_url` is the address students should open, shown on the pages."""
+    ctx = AppContext(db_path, r, student_url)
 
     @asynccontextmanager
     async def lifespan(app):

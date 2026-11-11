@@ -72,8 +72,14 @@ class Simulator:
 
 
 def deliver(r, sid, event):
-    """Send one simulated submission; returns the verdict of live.submit_answer."""
-    return live.submit_answer(r, sid, event.question_id, event.email, event.submission, event.fingerprint)
+    """Send one simulated submission; returns the verdict of live.submit_answer (or live.BLOCKED).
+
+    Like a real student's socket, the device is checked first, so shared simulated devices alert the host.
+    """
+    fingerprint = str(event.fingerprint)
+    if event.kind != "outsider" and not live.check_device(r, sid, event.email, fingerprint):
+        return live.BLOCKED
+    return live.submit_answer(r, sid, event.question_id, event.email, event.submission, fingerprint)
 
 
 def run_simulation(db, r, sid, n_users, rng=None, window=None, log=print, tick=0.1):
@@ -86,7 +92,7 @@ def run_simulation(db, r, sid, n_users, rng=None, window=None, log=print, tick=0
                       (sid,)).fetchone()
     if not sess:
         raise PollanError(f"session {sid} is not running")
-    simu = Simulator(sessions.group_members(db, sess["group_name"]), sessions.outsiders(db, sess["group_name"]),
+    simu = Simulator(sessions.participants(db, sess["group_name"]), sessions.outsiders(db, sess["group_name"]),
                      n_users, rng=rng, window=window)
     log(f"session {sid}: {len(simu.users)} simulated students, waiting for the host to move through the questions")
     verdicts, current = collections.Counter(), None

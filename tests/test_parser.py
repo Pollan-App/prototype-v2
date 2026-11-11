@@ -34,7 +34,11 @@ def test_multiple_correct():
     ("1. Q\n- [x] a\n", "no heading"),
     ("# T\n", "no questions"),
     ("# T\n- [x] a\n", "before any question"),
-    ("# T\n1. Q\nsome stray text\n", "line 3"),
+    ("# T\n1. Q\n- [x] a\nsome stray text\n", "line 4: question text after its options"),
+    ("# T\nstray text\n", "line 2: unrecognised"),
+    ("# T\n1. Q\n```\ncode\n", "line 3: a code block is never closed"),
+    ("# T\n```\ncode\n```\n", "before any question"),
+    ("# T\n1. Q\n- [x] a\n```\nx\n```\n", "after its options"),
 ])
 def test_errors(text, message):
     with pytest.raises(ParseError, match=message):
@@ -71,3 +75,17 @@ def test_tag_errors(text, message):
 def test_order_items_stay_with_their_question():
     _, qs = parse_markdown("# T\n1. First #order\n\t1. x\n\t2. y\n2. Second\n")
     assert qs[0].type == "order" and qs[0].options == ["x", "y"] and qs[1].type == "frq"
+
+
+def test_prompt_can_go_on_over_several_lines():
+    _, qs = parse_markdown("# T\n1. What does this print? #mcq_1\n   It is Python.\n\t- [x] 1\n\t- [ ] 2\n2. Next\n")
+    assert qs[0].prompt == "What does this print?\nIt is Python." and qs[0].type == "mcq"
+    assert qs[1].prompt == "Next"
+
+
+def test_code_blocks_are_kept_as_written():
+    text = ("# T\n1. Trace it #frq\n\t```python\n\tfor i in range(3):\n\t    print(i)  # 1. not a question\n\n"
+            "\t```\n2. B\n")
+    _, qs = parse_markdown(text)
+    assert qs[0].prompt == "Trace it\n```python\nfor i in range(3):\n    print(i)  # 1. not a question\n\n```"
+    assert qs[0].type == "frq" and len(qs) == 2

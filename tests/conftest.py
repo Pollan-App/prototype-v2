@@ -2,9 +2,13 @@ from pathlib import Path
 
 import fakeredis
 import pytest
+from argon2 import PasswordHasher
 
 from pollan import db as pdb
-from pollan import polls, sessions
+from pollan import polls, security, sessions
+
+# real argon2 settings take ~50 ms a hash, and every test seeds 51 users; the tests only need it to be argon2
+security.HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "seed" / "sample_poll.md"
 

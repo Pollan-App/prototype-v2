@@ -43,9 +43,22 @@ def attendance_table(summary, with_session=True):
              s["answered"], asked] for s in summary["students"]]
     if with_session:
         header = ["session_id", "poll", "group", "session_start"] + header
-        prefix = [sess["session_id"], sess["title"], sess["group_name"], sess["start_time"]]
+        prefix = [sess["session_id"], sess["title"], group_label(sess), sess["start_time"]]
         rows = [prefix + row for row in rows]
     return header, rows
+
+
+def group_label(sess):
+    return sess["group_name"] or "(open to everyone)"
+
+
+ANSWER_COLUMNS = ["session_id", "question_id", "position", "prompt", "type", "user_email", "first_name",
+                  "last_name", "submission", "is_correct", "timestamp", "fingerprint"]
+
+
+def answers_csv(rows):
+    """Every stored answer, one per row (see summary.responses): the raw export."""
+    return _csv_bytes(ANSWER_COLUMNS, [[row[c] for c in ANSWER_COLUMNS] for row in rows])
 
 
 # --- CSV -----------------------------------------------------------------------------------
@@ -105,11 +118,11 @@ class _Sheets:
     def summary_sheet(self, summary):
         sess, questions = summary["session"], summary["questions"]
         ws = self.wb.add_worksheet("Summary")
-        info = [("Session", sess["session_id"]), ("Poll", sess["title"]), ("Group", sess["group_name"]),
+        info = [("Session", sess["session_id"]), ("Poll", sess["title"]), ("Group", group_label(sess)),
                 ("Status", sess["status"]), ("Start", sess["start_time"]), ("End", sess["end_time"]),
                 ("Questions asked", len(questions)), ("Graded questions", summary["graded_total"]),
                 ("Present", summary["present"]), ("Absent", summary["total"] - summary["present"]),
-                ("Group size", summary["total"])]
+                ("Group size", "" if summary["open"] else summary["total"])]
         for r, (label, value) in enumerate(info):
             self.put(ws, r, 0, label, self.bold)
             self.put(ws, r, 1, value)

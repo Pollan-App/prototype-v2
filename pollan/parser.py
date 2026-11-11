@@ -6,6 +6,7 @@ QUESTION = re.compile(r"^\s*\d+\.\s+(.+?)\s*$")
 OPTION = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
 NUMBER = re.compile(r"^\s*[-*]\s+(-?\d+)\s*$")
 TRAILING_TAG = re.compile(r"\s+#(\w+)\s*$")
+FENCE = re.compile(r"^(\s*)(```|~~~)")
 
 # the #tag at the end of a question line -> the stored question type
 TAGS = {"mcq_1": "mcq", "mcq_m": "msq", "frq": "frq", "range": "slider", "order": "order"}
@@ -92,13 +93,32 @@ def parse_markdown(text):
     response), #range (three bullets: min, max, correct) or #order (nested numbered items, listed in the
     correct order). Without a tag: checkbox options mean #mcq_1 (#mcq_m if several are marked) and no
     options mean #frq.
+
+    A prompt can go on over more lines, and can hold a fenced code block (``` or ~~~), as long as all of it
+    comes before the question's options. Lines inside a code block are kept as written.
     """
     title = None
     drafts = []
+    fence = None  # (marker, indent, line) while inside a code block
     for n, line in enumerate(text.splitlines(), 1):
+        current = drafts[-1] if drafts else None
+        if m := FENCE.match(line):
+            if fence is None:
+                if not current:
+                    raise ParseError(f"line {n}: code block before any question")
+                if current.options or current.numbers or current.items:
+                    raise ParseError(f"line {n}: question text (a code block) after its options")
+                fence = (m.group(2), len(m.group(1)), n)
+            elif m.group(2) == fence[0]:
+                fence = None
+            current.prompt += "\n" + line.strip()
+            continue
+        if fence is not None:
+            indent = len(line) - len(line.lstrip())
+            current.prompt += "\n" + line[min(indent, fence[1]):].rstrip()
+            continue
         if not line.strip():
             continue
-        current = drafts[-1] if drafts else None
         if m := HEADING.match(line):
             title = title or m.group(1)
         elif (m := QUESTION.match(line)) and current and current.tag == "order" and line[0].isspace():
@@ -116,8 +136,14 @@ def parse_markdown(text):
             if not current:
                 raise ParseError(f"line {n}: number before any question")
             current.numbers.append(int(m.group(1)))
+        elif current and not (current.options or current.numbers or current.items):
+            current.prompt += "\n" + line.strip()  # the prompt goes on
+        elif current:
+            raise ParseError(f"line {n}: question text after its options: {line.strip()!r}")
         else:
             raise ParseError(f"line {n}: unrecognised line {line.strip()!r}")
+    if fence is not None:
+        raise ParseError(f"line {fence[2]}: a code block is never closed")
     if title is None:
         raise ParseError("no heading found: the first '# heading' is the poll title")
     if not drafts:

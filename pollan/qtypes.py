@@ -9,6 +9,7 @@ import json
 import random
 
 from . import config
+from .errors import Invalid
 
 WORDS = [
     "apple", "river", "blue", "quantum", "garden", "pizza", "silver", "thunder", "pencil", "mountain",
@@ -26,6 +27,10 @@ class QuestionType:
     def graded(self, question):
         """Whether answers to this question are scored (a correct answer was marked)."""
         return bool(question["correct"])
+
+    def check(self, options, correct):
+        """Raise Invalid unless options/correct make a valid question of this type (used when editing one)."""
+        raise NotImplementedError
 
     def for_students(self, payload):
         """Adjust the question payload sent to students (it never contains the correct answers)."""
@@ -74,7 +79,18 @@ class ListType(QuestionType):
         return picks
 
 
+def _texts(options, least):
+    return (isinstance(options, list) and len(options) >= least
+            and all(isinstance(o, str) and o.strip() for o in options))
+
+
 class Choice(ListType):
+    def check(self, options, correct):
+        if not _texts(options, 1):
+            raise Invalid("a choice question needs at least one option, each a non-empty text")
+        if not isinstance(correct, list) or not all(_is_int(i) and 0 <= i < len(options) for i in correct):
+            raise Invalid("correct must list option indexes (an empty list means not scored)")
+
     def valid(self, question, picks):
         return all(0 <= p < len(question["options"]) for p in picks)
 
@@ -121,6 +137,10 @@ class FreeResponse(QuestionType):
     def graded(self, question):
         return False
 
+    def check(self, options, correct):
+        if options not in (None, []) or correct is not None:
+            raise Invalid("a free-response question has no options and no correct answer")
+
     def normalise(self, question, submission):
         if not isinstance(submission, str):
             return None
@@ -142,6 +162,15 @@ class FreeResponse(QuestionType):
 
 class Slider(ListType):
     name = "slider"
+
+    def check(self, options, correct):
+        ok = (isinstance(options, list) and len(options) == 2 and all(map(_is_int, options))
+              and options[0] < options[1] <= options[0] + 100)
+        if not ok:
+            raise Invalid("a slider needs options [min, max] with min < max, at most 100 apart")
+        if not (isinstance(correct, list) and len(correct) == 1 and _is_int(correct[0])
+                and options[0] <= correct[0] <= options[1]):
+            raise Invalid("a slider's correct answer is [value], from min to max")
 
     def valid(self, question, picks):
         lo, hi = question["options"]
@@ -167,6 +196,12 @@ class Slider(ListType):
 
 class Order(ListType):
     name = "order"
+
+    def check(self, options, correct):
+        if not _texts(options, 2):
+            raise Invalid("an order question needs at least two items, listed in the correct order")
+        if correct != list(range(len(options))):
+            raise Invalid("an order question's correct answer is [0, 1, ...]: the items are stored in order")
 
     def for_students(self, payload):
         # the items are stored in the correct order; students get them shuffled, each with its stored index

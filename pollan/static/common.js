@@ -9,7 +9,8 @@ function h(tag, attrs = {}, ...kids) {
     else if (k === 'class') el.className = v;
     else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
     if (kid instanceof Node) el.append(kid);
     else el.append(...withMath(String(kid)));
   }
@@ -156,8 +157,27 @@ function withMath(text) {
   return out;
 }
 
+// A prompt or answer as nodes: ``` fenced blocks become code (never math), other lines keep their line breaks.
+function rich(text) {
+  const out = [];
+  const parts = String(text).split(/^[ \t]*(?:```|~~~)[^\n]*$/m);  // even parts: prose, odd parts: code
+  parts.forEach((part, i) => {
+    if (i % 2) {
+      out.push(h('pre', { class: 'code' }, document.createTextNode(part.replace(/^\n|\n$/g, ''))));
+      return;
+    }
+    const lines = part.replace(/^\n+|\n+$/g, '').split('\n');
+    if (lines.length === 1 && !lines[0]) return;
+    const span = h('span', {});
+    lines.forEach((line, j) => { if (j) span.append(h('br')); span.append(...withMath(line)); });
+    out.push(span);
+  });
+  return out;
+}
+
 // The Obsidian-style pill shown on every question, so people know how to answer it.
 const TYPE_TAGS = { mcq: '#choose-one', msq: '#choose-all', frq: '#free-response', slider: '#slider', order: '#ordering' };
+const TYPE_NAMES = { mcq: 'Multiple choice', msq: 'Choose all that apply', frq: 'Free response', slider: 'Slider', order: 'Ordering' };
 function tagPill(type) {
   return h('span', { class: 'tag' }, TYPE_TAGS[type] || '#' + type);
 }
@@ -166,14 +186,30 @@ function tagPill(type) {
 const shortName = (email) => email.split('@')[0];
 
 function fmtTime(iso) {
-  return new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+  return iso ? new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
 }
 
+// The address students should open, in the top bar (#net).
+async function showAddress(label) {
+  const el = $('#net');
+  if (!el) return;
+  try {
+    const info = await (await fetch('/info')).json();
+    el.replaceChildren(label + ' ', h('b', {}, info.student_url.replace(/^https?:\/\//, '')));
+  } catch { /* the header just stays empty */ }
+}
+
+// A login kept per tab (sessionStorage), so two students can sign in from two tabs of one browser.
 function makeAuth(storageKey, role) {
+  const store = {
+    get() { try { return sessionStorage.getItem(storageKey); } catch { return null; } },
+    set(v) { try { sessionStorage.setItem(storageKey, v); } catch { } },
+    clear() { try { sessionStorage.removeItem(storageKey); } catch { } },
+  };
   const auth = {
-    token: sessionStorage.getItem(storageKey),
-    set(user) { auth.token = user.token; sessionStorage.setItem(storageKey, user.token); },
-    clear() { auth.token = null; sessionStorage.removeItem(storageKey); },
+    token: store.get(),
+    set(user) { auth.token = user.token; store.set(user.token); },
+    clear() { auth.token = null; store.clear(); },
   };
   auth.api = async function (path, opts = {}) {
     const res = await fetch(path, {
@@ -181,43 +217,94 @@ function makeAuth(storageKey, role) {
       headers: { 'Content-Type': 'application/json', ...(auth.token ? { Authorization: 'Bearer ' + auth.token } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     });
-    if (res.status === 401 && auth.token) { auth.clear(); location.reload(); }
+    if (res.status === 401 && auth.token && !opts.noReload) { auth.clear(); location.reload(); }
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || res.statusText);
     }
-    return opts.raw ? res : res.json();
+    if (opts.raw) return res;
+    return res.status === 204 ? null : res.json();
   };
-  auth.wsUrl = (path) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`
-    + `${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(auth.token)}`;
-  // Returns the logged-in user, or null if there is no valid login.
+  // A websocket that sends the login as its first message (tokens stay out of URLs, which end up in logs).
+  auth.socket = function (path, extra = {}) {
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`);
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: auth.token, ...extra }));
+    return ws;
+  };
+  auth.logout = async function () {
+    try { await auth.api('/auth/logout', { method: 'POST', noReload: true }); } catch { /* already signed out */ }
+    auth.clear();
+    location.reload();
+  };
+  // Returns the signed-in user, or null if there is no valid login (or it is for the other page).
   auth.user = async function () {
     if (!auth.token) return null;
     try {
-      const me = await auth.api('/api/me');
-      return me.role === role ? me : null;
-    } catch { return null; }
+      const me = await auth.api('/auth/me', { noReload: true });
+      if (me.role === role) return me;
+    } catch { /* expired */ }
+    auth.clear();
+    return null;
   };
   return auth;
 }
 
-function loginCard(auth, role, onLogin) {
-  const email = h('input', { type: 'email', autocomplete: 'username', placeholder: role === 'host' ? 'host@gmail.com' : '0@gmail.com' });
-  const pass = h('input', { type: 'password', autocomplete: 'current-password' });
-  const error = h('div', { class: 'error' });
+function field(label, input) {
+  const id = 'f-' + Math.random().toString(36).slice(2);
+  input.id = id;
+  return h('div', { class: 'field' }, h('label', { for: id }, label), input);
+}
+
+// Sign-in form. For students it sits in the phone card and links to the registration form.
+function signInForm(auth, role, onLogin, onRegister) {
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true, placeholder: role === 'host' ? 'host@gmail.com' : 'you@stevens.edu' });
+  const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const error = h('div', { class: 'err', role: 'alert' });
   const go = async (e) => {
     e.preventDefault();
+    error.textContent = '';
     try {
-      const user = await auth.api('/api/login', { method: 'POST', body: { email: email.value, password: pass.value } });
-      if (user.role !== role) throw new Error(role === 'host' ? 'this page is for hosts' : 'hosts use /host');
+      const user = await auth.api('/auth/login', { method: 'POST', body: { email: email.value, password: pass.value } });
+      if (user.role !== role) throw new Error(role === 'host' ? 'This page is for hosts. Students sign in at /.' : 'Hosts sign in at /host.');
       auth.set(user);
       onLogin(user);
     } catch (err) { error.textContent = err.message; }
   };
-  return h('form', { class: 'card login', onsubmit: go },
-    h('h2', {}, role === 'host' ? 'Host sign in' : 'Sign in to answer'),
-    h('label', {}, 'Email'), email, h('label', {}, 'Password'), pass, error,
-    h('div', { class: 'row' }, h('button', { type: 'submit' }, 'Sign in')));
+  const student = role !== 'host';
+  return h('form', { class: student ? 'phone' : 'card stack', style: student ? '' : 'max-width:420px;margin:40px auto', onsubmit: go },
+    student ? h('div', { class: 'logo' }, h('span', { class: 'dot' }), 'Pollan') : '',
+    h('div', {}, h('h1', {}, student ? 'Join your class' : 'Host sign in'),
+      h('p', { class: 'mute', style: 'margin:0' }, student ? 'Sign in to answer your class’s polls.' : 'Only host accounts can run polls and export data.')),
+    field('Email', email), field('Password', pass), error,
+    h('button', { class: 'btn pri', type: 'submit' }, 'Sign in'),
+    onRegister ? h('p', { class: 'mute small', style: 'margin:0' }, 'New here? ',
+      h('button', { class: 'link', type: 'button', onclick: onRegister }, 'Create an account'), '.') : '');
+}
+
+function registerForm(auth, onLogin, onBack) {
+  const first = h('input', { type: 'text', autocomplete: 'given-name', required: true });
+  const last = h('input', { type: 'text', autocomplete: 'family-name', required: true });
+  const email = h('input', { type: 'email', autocomplete: 'email', required: true, placeholder: 'you@stevens.edu' });
+  const pass = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+  const error = h('div', { class: 'err', role: 'alert' });
+  const go = async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    try {
+      await auth.api('/auth/register', { method: 'POST', body: { email: email.value, password: pass.value, first_name: first.value, last_name: last.value } });
+      const user = await auth.api('/auth/login', { method: 'POST', body: { email: email.value, password: pass.value } });
+      auth.set(user);
+      onLogin(user);
+    } catch (err) { error.textContent = err.message; }
+  };
+  return h('form', { class: 'phone', onsubmit: go },
+    h('div', { class: 'logo' }, h('span', { class: 'dot' }), 'Pollan'),
+    h('div', {}, h('h1', {}, 'Create an account'), h('p', { class: 'mute', style: 'margin:0' }, 'Use your school email.')),
+    h('div', { class: 'row', style: 'flex-wrap:nowrap' }, field('First name', first), field('Last name', last)),
+    field('Email', email), field('Password (at least 8 characters)', pass), error,
+    h('button', { class: 'btn pri', type: 'submit' }, 'Create account'),
+    h('p', { class: 'mute small', style: 'margin:0' }, 'Already have one? ',
+      h('button', { class: 'link', type: 'button', onclick: onBack }, 'Sign in'), '.'));
 }
 
 // Stand-in for FingerprintJS (which would be vendored locally, since the router has no internet):

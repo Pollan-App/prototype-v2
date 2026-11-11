@@ -14,3 +14,18 @@ GROUPS_SQL = SEED_DIR / "groups.sql"
 
 FLUSH_INTERVAL = float(os.environ.get("POLLAN_FLUSH", 2))  # seconds between Redis -> SQLite flushes
 FRQ_MAX_CHARS = 512
+
+# logins
+TOKEN_TTL_HOURS = 12
+EMAIL_DOMAIN = os.environ.get("POLLAN_EMAIL_DOMAIN", "stevens.edu")  # self-registration needs an @this email
+PASSWORD_MIN, PASSWORD_MAX = 8, 128
+
+# websockets
+WS_AUTH_TIMEOUT = 10.0  # seconds a socket has to send its auth message
+WS_MAX_MESSAGE = 8192  # characters; longer messages are refused
+FINGERPRINT_MAX = 128
+RESULTS_INTERVAL = 0.25  # the host gets live results at most this often
+# "alert" tells the host when one device answers as two students; "block" also refuses the second student
+FINGERPRINT_POLICY = os.environ.get("POLLAN_FINGERPRINT_POLICY", "alert")
+if FINGERPRINT_POLICY not in ("alert", "block"):
+    raise SystemExit("POLLAN_FINGERPRINT_POLICY must be 'alert' or 'block'")

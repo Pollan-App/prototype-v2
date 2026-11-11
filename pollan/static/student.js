@@ -1,85 +1,141 @@
 const auth = makeAuth('pollan.student', 'user');
 const app = $('#app');
 const fp = fingerprint();
-let ws = null, current = null;  // current = the question message on screen, plus its input
+const LOBBY_EVERY = 2000;  // ms between "is there a session for me?" checks while waiting
 
-$('#logout').onclick = () => { auth.clear(); location.reload(); };
+// what the page is showing: the session it is in, the open question and this student's saved answer
+const S = { user: null, sid: null, group: null, msg: null, saved: null, editing: false, ended: false, input: null };
+let ws = null, lobbyTimer = null;
 
-function status(text, cls = 'muted') {
+$('#logout').onclick = () => auth.logout();
+
+function show(...nodes) { app.replaceChildren(...nodes); }
+
+function setStatus(text, cls = '') {
   const el = $('#status');
   if (el) { el.textContent = text; el.className = 'status ' + cls; }
 }
 
-function show(...nodes) { app.replaceChildren(...nodes); }
-
-function waiting(text) {
-  current = null;
-  show(h('div', { class: 'card' }, h('h2', {}, text), h('p', { class: 'muted' }, 'This page updates by itself.')));
+function whoLine() {
+  return h('div', { class: 'mute small' }, `Signed in as ${S.user.name}`, S.group ? ` · ${S.group}` : '');
 }
 
-function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+// ---- waiting and finished screens ----
 
-function submit() {
-  const q = current.question;
-  const { submission, error } = current.input.read();
-  if (error) return status(error, 'warn');
-  send({ type: 'answer', question_id: q.question_id, submission, fingerprint: fp });
+function waitingScreen() {
+  const done = S.ended;
+  show(h('div', { class: 'phone' }, whoLine(),
+    h('div', { class: 'center' },
+      h('div', { class: 'big', 'aria-hidden': 'true' }, done ? '✓' : '⏳'),
+      h('h1', {}, done ? 'Poll finished' : 'Waiting for your host'),
+      h('p', { class: 'mute' }, done ? 'Your attendance and answers were saved.'
+        : 'The first question will appear here when the poll starts. This page updates by itself.')),
+    h('button', { class: 'btn', onclick: () => auth.logout() }, 'Sign out')));
 }
 
-// ---- one input per question type: input(q, mine) returns { node, read() }, and read() returns
+function betweenScreen(text) {
+  show(h('div', { class: 'phone' }, whoLine(),
+    h('div', { class: 'center' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '⏳'), h('h2', {}, text))));
+}
+
+// ---- finding the session, then joining it ----
+
+async function lobby() {
+  clearTimeout(lobbyTimer);
+  S.sid = null; S.msg = null;
+  try {
+    const cur = await auth.api('/sessions/current');
+    if (cur.session_id) { S.ended = false; S.group = cur.group_name; return join(cur.session_id); }
+  } catch { /* the server is restarting: try again shortly */ }
+  waitingScreen();
+  lobbyTimer = setTimeout(lobby, LOBBY_EVERY);
+}
+
+function join(sid) {
+  S.sid = sid;
+  betweenScreen('Joining the session…');
+  ws = auth.socket(`/ws/session/${sid}`, { fingerprint: fp });
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'question') question(msg);
+    else if (msg.type === 'answer_ack') saved(msg);
+    else if (msg.type === 'error') setStatus(errorText[msg.code] || msg.detail, msg.code === 'question_closed' ? 'bad' : 'warn');
+    else if (msg.type === 'session_ended') S.ended = true;
+  };
+  ws.onclose = (e) => {
+    ws = null;
+    if (e.code === 4401) { auth.clear(); return location.reload(); }  // signed out or expired
+    if (e.code === 4403) {
+      return show(h('div', { class: 'phone' }, whoLine(), h('div', { class: 'center' },
+        h('div', { class: 'big', 'aria-hidden': 'true' }, '⚠'), h('h1', {}, 'You can’t join this session'),
+        h('p', { class: 'mute' }, e.reason || 'This device is already signed in as another student.'))));
+    }
+    if (S.ended || e.code === 4410 || e.code === 4404) { S.ended = S.ended || e.code === 4410; return lobby(); }
+    betweenScreen('Connection lost, reconnecting…');  // the server restarted, or the Wi-Fi dropped
+    setTimeout(lobby, 1500);
+  };
+}
+
+const errorText = {
+  question_closed: 'Too late: that question is closed.',
+  bad_submission: 'That answer isn’t valid for this question.',
+  not_member: 'You’re not in this session’s group.',
+  device_blocked: 'This device has already answered as another student.',
+  bad_fingerprint: 'Your browser didn’t send a device check. Reload the page.',
+};
+
+// ---- one input per question type: input(q, mine, changed) returns { node, read() }, and read() returns
 // { submission } for the server or { error } for the student. Add a type here and in qtypes.py. ----
 
-function choices(q, mine) {
+function choices(q, mine, changed) {
   const multi = q.type === 'msq';
   let picked = new Set(Array.isArray(mine) ? mine : []);
-  const node = h('div', {}, q.options.map((text, i) => {
-    const b = h('button', { class: 'option' + (picked.has(i) ? ' on' : ''), type: 'button', 'aria-pressed': String(picked.has(i)) }, text);
-    b.onclick = () => {
+  const letter = (i) => q.options.length <= 26 ? String.fromCharCode(65 + i) : String(i + 1);
+  const buttons = q.options.map((text, i) => h('button', {
+    class: 'choice', type: 'button', 'aria-pressed': String(picked.has(i)),
+    onclick: () => {
       if (multi) picked.has(i) ? picked.delete(i) : picked.add(i);
       else picked = new Set([i]);
-      b.parentNode.querySelectorAll('.option').forEach((x, j) => {
-        x.classList.toggle('on', picked.has(j));
-        x.setAttribute('aria-pressed', picked.has(j));
-      });
-    };
-    return b;
-  }));
+      buttons.forEach((b, j) => b.setAttribute('aria-pressed', String(picked.has(j))));
+      changed(picked.size > 0);
+    },
+  }, h('i', { 'aria-hidden': 'true' }, letter(i)), h('span', {}, text)));
+  changed(picked.size > 0);
   return {
-    node,
+    node: h('div', { class: 'stack' }, multi ? h('div', { class: 'mute small' }, 'Choose all that apply.') : '',
+      h('div', { class: 'choices' + (multi ? ' multi' : ''), role: 'group', 'aria-label': 'Options' }, buttons)),
     read() {
       const submission = [...picked].sort((a, b) => a - b);
-      return submission.length ? { submission } : { error: 'Pick an option.' };
+      return submission.length ? { submission } : { error: 'Pick an option first.' };
     },
   };
 }
 
 function freeResponse(q, mine) {
-  const box = h('textarea', { rows: 4, maxlength: 512, placeholder: 'Your answer (up to 512 characters)' });
+  const box = h('textarea', { rows: 4, maxlength: 512, placeholder: 'Type your answer (up to 512 characters)', 'aria-label': 'Your answer', style: 'font-size:16px' });
   box.value = typeof mine === 'string' ? mine : '';
-  return { node: box, read: () => ({ submission: box.value }) };
+  return { node: box, read: () => box.value.trim() ? { submission: box.value } : { error: 'Type an answer first.' } };
 }
 
 // min on the left, max on the right, plus a number box for anyone who cannot use a slider
 function slider(q, mine) {
   const [lo, hi] = q.options;
-  let sliderVal = Array.isArray(mine) ? mine[0] : Math.round((lo + hi) / 2);
-  const range = h('input', { type: 'range', min: lo, max: hi, step: 1, value: sliderVal, 'aria-label': `Slider from ${lo} to ${hi}` });
-  const typed = h('input', { type: 'number', min: lo, max: hi, step: 1, value: sliderVal, id: 'typed', inputmode: 'numeric' });
-  range.oninput = () => { sliderVal = Number(range.value); typed.value = sliderVal; typed.classList.remove('invalid'); };
+  let value = Array.isArray(mine) ? mine[0] : Math.round((lo + hi) / 2);
+  const range = h('input', { type: 'range', min: lo, max: hi, step: 1, value, 'aria-label': `Slider from ${lo} to ${hi}` });
+  const typed = h('input', { type: 'number', min: lo, max: hi, step: 1, value, id: 'typed', inputmode: 'numeric' });
+  range.oninput = () => { value = Number(range.value); typed.value = value; typed.classList.remove('invalid'); };
   typed.oninput = () => {
     const v = typed.value.trim() === '' ? NaN : Number(typed.value);
     const ok = Number.isInteger(v) && v >= lo && v <= hi;
-    sliderVal = ok ? v : null;
+    value = ok ? v : null;
     typed.classList.toggle('invalid', !ok);
     if (ok) range.value = v;
   };
-  const node = h('div', {},
-    h('div', { class: 'slider-row' }, h('strong', { class: 'end' }, lo), range, h('strong', { class: 'end' }, hi)),
-    h('div', { class: 'slider-type' }, h('label', { for: 'typed' }, 'Or type a number:'), typed,
-      h('span', { class: 'muted' }, `(${lo} to ${hi})`)));
   return {
-    node,
-    read: () => sliderVal === null ? { error: `Enter a whole number from ${lo} to ${hi}.` } : { submission: [sliderVal] },
+    node: h('div', { class: 'stack' },
+      h('div', { class: 'slider-row' }, h('strong', { class: 'end' }, lo), range, h('strong', { class: 'end' }, hi)),
+      h('div', { class: 'slider-type' }, h('label', { for: 'typed' }, 'Or type a number:'), typed, h('span', { class: 'mute' }, `(${lo} to ${hi})`))),
+    read: () => value === null ? { error: `Enter a whole number from ${lo} to ${hi}.` } : { submission: [value] },
   };
 }
 
@@ -96,9 +152,9 @@ function orderList(q, mine) {
 
   const parts = new Map();  // id -> its block and the pieces that change
   for (const id of ordered) {
-    const num = h('span', { class: 'muted num' });
-    const up = h('button', { class: 'secondary', type: 'button', 'aria-label': `Move "${label(id)}" up`, onclick: () => move(id, -1) }, '↑');
-    const down = h('button', { class: 'secondary', type: 'button', 'aria-label': `Move "${label(id)}" down`, onclick: () => move(id, 1) }, '↓');
+    const num = h('span', { class: 'num' });
+    const up = h('button', { class: 'btn small', type: 'button', 'aria-label': `Move "${label(id)}" up`, onclick: () => move(id, -1) }, '↑');
+    const down = h('button', { class: 'btn small', type: 'button', 'aria-label': `Move "${label(id)}" down`, onclick: () => move(id, 1) }, '↓');
     const block = h('div', { class: 'block', 'data-id': id },
       h('span', { class: 'grip', 'aria-hidden': 'true' }, '⠿'), num, h('span', { class: 'text' }, label(id)), up, down);
     parts.set(id, { block, num, up, down });
@@ -206,57 +262,86 @@ function orderList(q, mine) {
   list.addEventListener('pointercancel', drop);
 
   renumber();
-  const node = h('div', {}, h('div', { class: 'muted' }, 'Drag the blocks into order, first at the top (or use the arrow buttons).'), list);
-  return { node, read: () => ({ submission: ordered }) };
+  return {
+    node: h('div', { class: 'stack' }, h('div', { class: 'mute small' }, 'Drag the blocks into order, first at the top (or use the arrow buttons).'), list),
+    read: () => ({ submission: ordered }),
+  };
 }
 
 const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList };
 
+// The saved answer in words, for the "Answer sent" screen.
+function answerText(q, mine) {
+  if (q.type === 'frq') return mine;
+  if (q.type === 'slider') return String(mine[0]);
+  if (q.type === 'order') return mine.map(id => q.options[q.ids.indexOf(id)]).join('  →  ');
+  return mine.map(i => q.options[i]).join(', ');
+}
+
+// ---- the question screen ----
+
 function question(msg) {
-  const q = msg.question;
-  if (current && current.question.question_id === q.question_id) return;  // keep what they are typing
-  const input = inputs[q.type](q, msg.my_answer);
-  current = { ...msg, input };
-  show(h('div', { class: 'card' },
-    h('div', { class: 'qhead' }, h('span', { class: 'muted' }, `Question ${q.position}`), tagPill(q.type)),
-    h('div', { class: 'question' }, q.prompt), input.node,
-    h('div', { class: 'row' }, h('button', { onclick: submit }, msg.my_answer ? 'Change answer' : 'Submit')),
-    h('div', { id: 'status', class: 'status muted' },
-      msg.my_answer ? 'Your answer is saved. You can change it until the question closes.' : '')));
+  const same = S.msg && S.msg.question.question_id === msg.question.question_id;
+  S.msg = msg; S.group = msg.group_name;
+  if (same && S.editing) return;  // a resend of the same question: keep what they are typing
+  S.saved = msg.your_answer;
+  S.editing = S.saved === null;
+  render();
 }
 
-const ackText = {
-  ok: ['Answer saved. You can change it until the question closes.', 'good'],
-  closed: ['Too late: that question is closed.', 'bad'],
-  not_member: ['You are not in this session’s group.', 'bad'],
-  invalid: ['That answer is not valid.', 'warn'],
-  no_session: ['There is no session for you right now.', 'bad'],
-};
-
-function connect() {
-  ws = new WebSocket(auth.wsUrl('/ws/student'));
-  ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
-    if (msg.type === 'waiting') waiting('Waiting for your session to start…');
-    else if (msg.type === 'ended') waiting('This session has ended. Thank you!');
-    else if (msg.type === 'question') question(msg);
-    else if (msg.type === 'ack') status(...(ackText[msg.result] || [msg.result, 'muted']));
-  };
-  ws.onclose = (e) => {
-    if (e.code === 4401) { auth.clear(); return location.reload(); }
-    waiting('Connection lost, reconnecting…');
-    setTimeout(connect, 1500);
-  };
+function saved(ack) {
+  if (!S.msg || ack.question_id !== S.msg.question.question_id) return;
+  S.saved = ack.submission;
+  S.editing = false;
+  render();
 }
 
-async function start(user) {
-  $('#who').textContent = user.name;
+function render() {
+  const q = S.msg.question;
+  const done = S.saved !== null && !S.editing;
+  const head = [whoLine(),
+    h('div', { class: 'row split' }, h('span', { class: 'mute' }, `Question ${q.position} of ${q.total}`), h('span', { class: 'pill live' }, 'Live')),
+    h('div', { class: 'prog', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': q.total, 'aria-valuenow': q.position - (done ? 0 : 1) },
+      h('div', { style: `width:${(q.position - 1 + (done ? 1 : 0)) / q.total * 100}%` }))];
+  if (done) {
+    S.input = null;
+    return show(h('div', { class: 'phone' }, ...head,
+      h('div', { class: 'center stack' },
+        h('div', { class: 'big', 'aria-hidden': 'true' }, '✓'), h('h2', { style: 'margin:0' }, 'Answer sent'),
+        h('div', { class: 'ans', style: 'text-align:left' }, h('div', {}, h('small', {}, 'Your answer'), ...rich(answerText(q, S.saved)))),
+        h('p', { class: 'mute', style: 'margin:0' }, 'Waiting for the next question. You can change your answer until the question closes.'),
+        h('div', {}, h('button', { class: 'btn', onclick: () => { S.editing = true; render(); } }, 'Change answer')))));
+  }
+  const send = h('button', { class: 'btn pri', onclick: submit }, S.saved !== null ? 'Update answer' : 'Submit answer');
+  S.input = inputs[q.type](q, S.saved, (ok) => { send.disabled = !ok; });
+  show(h('div', { class: 'phone' }, ...head,
+    h('div', { class: 'row' }, tagPill(q.type)),
+    h('div', { class: 'prompt' }, ...rich(q.prompt)),
+    S.input.node, send,
+    h('div', { id: 'status', class: 'status', role: 'status' })));
+}
+
+function submit() {
+  const { submission, error } = S.input.read();
+  if (error) return setStatus(error, 'warn');
+  if (!ws || ws.readyState !== 1) return setStatus('Not connected yet: try again in a moment.', 'warn');
+  ws.send(JSON.stringify({ type: 'answer', question_id: S.msg.question.question_id, submission, fingerprint: fp }));
+  setStatus('Sending…');
+}
+
+// ---- signing in ----
+
+function start(user) {
+  S.user = user;
   $('#logout').hidden = false;
-  waiting('Connecting…');
-  connect();
+  lobby();
 }
 
+function signIn() { show(signInForm(auth, 'user', start, register)); }
+function register() { show(registerForm(auth, start, signIn)); }
+
+showAddress('Network');
 (async () => {
   const user = await auth.user();
-  if (user) start(user); else show(loginCard(auth, 'user', start));
+  if (user) start(user); else signIn();
 })();

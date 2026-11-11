@@ -41,9 +41,15 @@ def lan_address():
 
 
 def end_left_running(conn, r):
-    """Boot recovery: flush and end every session a crash left running."""
+    """Force-end every session a crash left running, after flushing Redis."""
     for sid in sessions.recover(conn, r):
         print(f"session {sid} was left running; flushed Redis and ended it")
+
+
+def resume_left_running(conn, r):
+    """Boot: sessions a crash left running carry on; the host continues or ends them from /host."""
+    for sid in sessions.resume(conn, r):
+        print(f"session {sid} was still running; resumed it (continue or end it from the host page)")
 
 
 def upload_file(conn, file, creator):
@@ -109,14 +115,16 @@ def cmd_recover(args):
 def cmd_serve(args):
     r = make_redis(args)
     with open_db(args) as conn:
-        end_left_running(conn, r)  # boot recovery: a session left running by a crash is flushed and ended
+        resume_left_running(conn, r)  # a session left running by a crash carries on
     ip = lan_address()
-    print(f"students: http://{ip}:{args.port}/\nhost:     http://{ip}:{args.port}/host   (host@gmail.com / 67)", flush=True)
-    print("press Ctrl+C to stop the server (a running session stays marked running until the next serve or recover)", flush=True)
+    student_url = f"http://{ip}:{args.port}"
+    print(f"students: {student_url}/\nhost:     {student_url}/host   (host@gmail.com / 67)", flush=True)
+    print("press Ctrl+C to stop the server (a running session carries on at the next serve; "
+          "`pollan.py recover` ends it instead)", flush=True)
     try:
         # connected browsers keep websockets open; don't let them hold up shutdown
-        uvicorn.run(web.create_app(args.db, r), host=args.host, port=args.port, log_level="warning",
-                    timeout_graceful_shutdown=2)
+        uvicorn.run(web.create_app(args.db, r, student_url=student_url), host=args.host, port=args.port,
+                    log_level="warning", timeout_graceful_shutdown=2)
     except KeyboardInterrupt:
         pass
     print("\nserver stopped")
@@ -137,7 +145,8 @@ def cmd_start(args):
     r = make_redis(args)
     with open_db(args) as conn:
         sid = sessions.start_session(conn, r, polls.poll_id_by_title(conn, args.title), args.group)
-    print(f"session {sid} running for group {args.group!r}; the host controls it at /host of `pollan.py serve`")
+    who = f"group {args.group!r}" if args.group else "everyone (no group)"
+    print(f"session {sid} running for {who}; the host controls it at /host of `pollan.py serve`")
 
 
 def cmd_simulate(args):
@@ -162,7 +171,7 @@ def cmd_sessions(args):
     if not rows:
         print("no sessions yet")
     for s in rows:
-        print(f"{s['session_id']:>4}  {s['status']:<7}  {s['group_name']:<8}  {s['start_time'][:16]}  "
+        print(f"{s['session_id']:>4}  {s['status']:<7}  {s['group_name'] or '(open)':<8}  {s['start_time'][:16]}  "
               f"{s['present']}/{s['total']} took part  {s['title']}")
 
 
@@ -203,11 +212,11 @@ def build_parser():
     command("demo", cmd_demo, "init, seed, upload the sample poll and serve", parents=[listen])
     st = command("start", cmd_start, "start a session from the terminal")
     st.add_argument("title", help="poll title (the md's first heading)")
-    st.add_argument("--group", required=True)
+    st.add_argument("--group", help="the group that takes part (default: open to every signed-in user)")
     si = command("simulate", cmd_simulate, "play simulated students in a running session")
     si.add_argument("session", type=int, nargs="?", help="default: the only running session")
     si.add_argument("--users", type=int, default=30, help="how many group members take part")
-    command("recover", cmd_recover, "end sessions left running by a crash and flush Redis")
+    command("recover", cmd_recover, "end sessions left running by a crash and flush Redis (serve resumes them instead)")
     command("sessions", cmd_sessions, "list sessions")
     ex = command("export", cmd_export, "write a session's CSVs (both unless one is chosen) and/or workbook")
     ex.add_argument("session", type=int)

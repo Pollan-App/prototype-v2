@@ -2,6 +2,7 @@ import csv
 import random
 
 from pollan import exports, live, polls, qtypes, sessions, sim, summary as summaries
+from pollan.errors import Conflict
 from tests.test_store import qid
 
 
@@ -12,7 +13,10 @@ def finish(db, r, sid, answers_by_q, end_early_after=None):
             assert live.submit_answer(r, sid, qid(db, pos), email, sub, fp) == live.OK
         if pos == end_early_after:
             break
-        sessions.next_question(db, r, sid)
+        try:
+            sessions.next_question(db, r, sid)
+        except Conflict:  # that was the last question
+            break
     sessions.end_session(db, r, sid)
 
 
@@ -82,7 +86,7 @@ def test_simulator_respects_the_rules(db, r, poll):
     verdicts = [sim.deliver(r, sid, e) for e in simu.due(10.0)]
     assert simu.pending == []
     assert verdicts.count(live.NOT_MEMBER) == 1 and set(verdicts) <= {live.OK, live.NOT_MEMBER}
-    assert live.live_stats(r, sid)["answered"] == len(answers)
+    assert live.live_stats(db, r, sid)["total_responses"] == len(answers)
 
 
 def test_simulator_late_events_are_rejected(db, r, poll):
