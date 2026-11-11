@@ -133,3 +133,10 @@ def test_simulator_answers_every_type_validly(db, r, poll):
         simu.open_question(r, sid, 0.0)
         assert {sim.deliver(r, sid, e) for e in simu.due(10.0)} == {live.OK}, position
         sessions.next_question(db, r, sid) if position < 8 else None
+
+
+def test_answer_counts_keeps_whole_answers_and_emoji():
+    from pollan.live import answer_counts
+    got = answer_counts(["Deadlock 🔒", "deadlock  🔒", "Deadlock 🔒", "race conditions", "   ", "🎉"])
+    assert got == {"Deadlock 🔒": 3, "race conditions": 1, "🎉": 1}
+    assert list(got)[0] == "Deadlock 🔒"

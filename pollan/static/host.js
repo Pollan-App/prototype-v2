@@ -53,12 +53,31 @@ function chart(labels, counts, good, scale) {
     h('div', { class: 't' }, h('div', { class: 'f', style: `width:${counts[i] / top * 100}%` })))));
 }
 
+// One entry per distinct answer, sized by how many students gave it; a long answer is cut short (the full
+// text is in its tooltip and in the answer list below).
 function wordCloud(counts) {
-  const words = Object.entries(counts || {}).slice(0, 40);
-  if (!words.length) return h('p', { class: 'empty' }, 'Answers will appear as a word cloud.');
-  const most = words[0][1];
-  return h('div', { class: 'cloud', 'aria-label': 'Word cloud' }, words.map(([w, n]) =>
-    h('span', { title: `${w}: ${n}`, style: `font-size:${16 + n / most * 34}px;color:${n === most ? 'var(--acc)' : 'var(--ink)'}` }, w)));
+  const answers = Object.entries(counts || {}).slice(0, 40);
+  if (!answers.length) return h('p', { class: 'empty' }, 'Answers will appear as a word cloud.');
+  const most = answers[0][1];
+  return h('div', { class: 'cloud', 'aria-label': 'Word cloud' }, answers.map(([text, n]) => {
+    const chars = [...text], shown = chars.length > 60 ? chars.slice(0, 57).join('') + '…' : text;
+    const size = (16 + n / most * 34) * Math.min(1, 14 / Math.max(14, [...shown].length) + 0.35);
+    return h('span', { title: `${text}: ${n}`, style: `font-size:${Math.max(15, size)}px;color:var(--w${wordColor(text)})` }, shown);
+  }));
+}
+
+// An answer keeps its color as the cloud updates and reorders: the color comes from its text.
+function wordColor(text) {
+  let hash = 0;
+  for (const c of text) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
+  return hash % 6 + 1;
+}
+
+// The items of an order question in the correct order. Live, the host gets the shuffled copy the students
+// see, each item with its stored index in `ids`; the summary has the items as stored, already in order.
+function orderAnswer(q) {
+  const items = q.ids ? q.ids.map((id, i) => [id, q.options[i]]).sort((a, b) => a[0] - b[0]).map(x => x[1]) : q.options;
+  return h('div', { class: 'order-answer' }, h('b', {}, 'Correct order'), h('ol', {}, items.map(item => h('li', {}, ...rich(item)))));
 }
 
 function responseList(responses, names = {}) {
@@ -153,8 +172,9 @@ function renderLive(v) {
   const last = q.position === q.total;
   const good = reveal ? (v.good || []) : [];
   let results;
-  if (v.counts) results = chart(v.labels, v.counts, good);
-  else results = h('div', {}, wordCloud(v.word_counts), h('h2', {}, 'Latest answers'), responseList(v.responses, names));
+  if (q.type === 'order') results = [chart(v.labels, v.counts, []), reveal ? orderAnswer(q) : ''];
+  else if (v.counts) results = chart(v.labels, v.counts, good);
+  else results = h('div', {}, wordCloud(v.answer_counts), h('h2', {}, 'Latest answers'), responseList(v.responses, names));
   const hasAnswer = v.counts && (v.good || []).length;
   const main = h('div', { class: 'card' },
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('span', { class: 'pill live' }, 'Live'), tagPill(q.type)),
@@ -297,9 +317,10 @@ async function summaryView(sid) {
   const questions = s.questions.map(q => h('div', { class: 'card' },
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('b', {}, `Q${q.position}`), tagPill(q.type)), h('span', { class: 'mute' }, `${q.n_answered} answers`)),
     h('div', { class: 'prompt', style: 'margin:10px 0 0' }, ...rich(q.prompt)),
+    q.type === 'order' ? [chart(q.labels, q.counts, [], Math.max(1, q.n_answered)), orderAnswer(q)] :
     q.counts ? [chart(q.labels, q.counts, q.graded ? q.good : [], Math.max(1, q.n_answered)),
       !q.graded ? h('p', { class: 'mute' }, 'No correct answer marked: not scored.') : '']
-      : [wordCloud(q.word_counts), responseList(q.responses, names)]));
+      : [wordCloud(q.answer_counts), responseList(q.responses, names)]));
   const collisions = Object.entries(s.collisions), multi = Object.entries(s.multiple_devices);
   const sharedEmails = new Set(collisions.flatMap(([, users]) => users));
   const students = h('div', { class: 'scroll' }, h('table', {},

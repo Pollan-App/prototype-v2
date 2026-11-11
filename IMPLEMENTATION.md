@@ -153,7 +153,7 @@ The other error codes are `bad_submission`, `bad_message`, `bad_fingerprint`, `d
  "question": {...}, "correct": [0], "total_responses": 28, "roster_size": 30,
  "roster": [{"email", "name", "answered"}],
  "labels": ["A", "B"], "counts": [20, 8], "good": [0],        // bars (question types with options)
- "responses": [["email", "text"]], "word_counts": {"races": 4}}  // or, for free response, these instead
+ "responses": [["email", "text"]], "answer_counts": {"deadlock 🔒": 4}}  // or, for free response, these instead
 // "question" is null between two questions
 
 {"type": "fingerprint_alert", "fingerprint": "...", "email": "b@...", "also_seen_as": ["a@..."], "blocked": false}

@@ -3,7 +3,7 @@ import json
 from collections import Counter, defaultdict
 
 from . import qtypes
-from .live import word_counts
+from .live import answer_counts
 
 
 def session_summary(db, sid):
@@ -40,11 +40,11 @@ def session_summary(db, sid):
         kind = qtypes.get(q["type"])
         q["graded"] = kind.graded(q)
         q["n_answered"] = len(given)
-        q["labels"] = q["counts"] = q["good"] = q["responses"] = q["word_counts"] = None
+        q["labels"] = q["counts"] = q["good"] = q["responses"] = q["answer_counts"] = None
         bars = kind.tally(q, q["correct"], [a["submission"] for a in given.values()])
         if bars is None:  # shown as a list of answers, and a word cloud
             q["responses"] = [(email, a["submission"]) for email, a in sorted(given.items())]
-            q["word_counts"] = word_counts(a["submission"] for a in given.values())
+            q["answer_counts"] = answer_counts(a["submission"] for a in given.values())
         else:
             q.update(bars)
 

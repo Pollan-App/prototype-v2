@@ -2,7 +2,6 @@
 results."""
 import json
 import logging
-import re
 from collections import Counter
 
 from . import config, keys, qtypes, sessions
@@ -17,9 +16,6 @@ INVALID = "invalid"
 BLOCKED = "device_blocked"
 
 LATEST_RESPONSES = 50  # free-response answers the host's live view lists (the word cloud counts every answer)
-_WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
-_STOPWORDS = frozenset(
-    "a an and are as at be but by for from has have i in is it its of on or that the this to was were with".split())
 
 
 def _may_answer(r, sid, state, email):
@@ -118,10 +114,19 @@ def shared_devices(r, sid):
 
 # --- results -------------------------------------------------------------------------------
 
-def word_counts(texts):
-    """How often each word appears across the answers (common words left out), most frequent first."""
-    words = Counter(w for text in texts for w in _WORD.findall(text.lower()) if w not in _STOPWORDS)
-    return dict(words.most_common())
+def answer_counts(texts):
+    """How many students gave each answer, most frequent first, for the word cloud.
+
+    Each answer is one entry, kept whole (emoji included). Answers that differ only in case or spacing count
+    together, shown as the spelling most students used.
+    """
+    groups = {}
+    for text in texts:
+        shown = " ".join(text.split())
+        if shown:
+            groups.setdefault(shown.casefold(), Counter())[shown] += 1
+    counts = {spellings.most_common(1)[0][0]: sum(spellings.values()) for spellings in groups.values()}
+    return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
 
 
 def _names(db, emails):
@@ -149,14 +154,14 @@ def live_stats(db, r, sid, connected=()):
     roster = sorted(({"email": e, "name": names.get(e, e), "answered": e in answers} for e in people),
                     key=lambda p: (p["name"].lower(), p["email"]))
     out = {"question": question, "total_responses": len(answers), "roster_size": len(roster), "roster": roster,
-           "correct": correct, "labels": None, "counts": None, "good": None, "responses": None, "word_counts": None}
+           "correct": correct, "labels": None, "counts": None, "good": None, "responses": None, "answer_counts": None}
     bars = qtypes.get(question["type"]).tally(question, correct, [a["s"] for a in answers.values()])
     if bars is not None:
         out.update(bars)
     else:  # free response: the latest answers and a word count instead of bars
         newest = sorted(answers.items(), key=lambda kv: kv[1]["ts"], reverse=True)
         out["responses"] = [[email, a["s"]] for email, a in newest[:LATEST_RESPONSES]]
-        out["word_counts"] = word_counts(a["s"] for a in answers.values())
+        out["answer_counts"] = answer_counts(a["s"] for a in answers.values())
     return out
 
 
