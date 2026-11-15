@@ -27,7 +27,7 @@ pip install -r requirements-dev.txt   # or requirements.txt to just run the app
 pytest
 ```
 
-`requirements.txt` lists what the app needs (`argon2-cffi`, `redis`, `starlette`, `uvicorn`, `websockets`, `xlsxwriter`); `requirements-dev.txt` adds the test tools (`fakeredis`, `httpx`, `openpyxl` to read the workbook back, `pytest`). The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and are skipped if none is installed.
+`requirements.txt` lists what the app needs (`argon2-cffi`, `redis`, `fastapi`, `uvicorn`, `websockets`, `xlsxwriter`); `requirements-dev.txt` adds the test tools (`fakeredis`, `httpx`, `openpyxl` to read the workbook back, `pytest`). The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and are skipped if none is installed.
 
 ### Commands
 Run them as `python pollan.py <command>`; `python pollan.py <command> --help` lists a command's options. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).
@@ -52,7 +52,7 @@ Run them as `python pollan.py <command>`; `python pollan.py <command> --help` li
 | `sessions`                                              | Lists every session.                                                                                                                                                                                                                                |
 | `export SESSION_ID [--results] [--attendance] [--xlsx]` | Writes a session's files to `exports/` (both CSVs unless you pick; `--xlsx` is the Excel workbook).                                                                                                                                                 |
 
-Global flags go before the command: `--db PATH` and `--redis-url URL`. Environment variables: `POLLAN_DB`, `POLLAN_REDIS`, `POLLAN_REDIS_DIR`, `POLLAN_FLUSH`, `POLLAN_EXPORTS`, `POLLAN_EMAIL_DOMAIN` (who may register, default `stevens.edu`) and `POLLAN_FINGERPRINT_POLICY` (`alert`, the default, or `block`). The SQLite file defaults to `pollan.db`.
+Global flags go before the command: `--db PATH` and `--redis-url URL`. Environment variables: `POLLAN_DB`, `POLLAN_REDIS`, `POLLAN_REDIS_DIR`, `POLLAN_FLUSH`, `POLLAN_EXPORTS`, `POLLAN_EMAIL_DOMAIN` (who may register, default `stevens.edu`), `POLLAN_FINGERPRINT_POLICY` (`alert`, the default, or `block`) and `POLLAN_API_DOCS` (`1` serves the interactive API docs at `/docs`; they need internet access). The SQLite file defaults to `pollan.db`.
 
 `init` and `close` run `redis-server` (or `valkey-server`) on the port in `--redis-url` and only manage a server on this machine. The append-only file is what keeps answers safe in a crash. You can also start Redis yourself with `redis-server --appendonly yes --appendfsync everysec`.
 
@@ -149,7 +149,7 @@ Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `s
 |---|---|
 | **Python** | `argparse` CLI, the session and live-answer logic, simulated students, results and exports. |
 | **argon2-cffi** | Password hashing. |
-| **Starlette + uvicorn** | The web app: JSON endpoints plus websockets. |
+| **FastAPI + uvicorn** | The web app: JSON endpoints plus websockets, one router per resource in `pollan/api/routers/`. |
 | **xlsxwriter** | Writes the Excel export (pure Python, no other dependencies). |
 | **Plain HTML/JS** | A student page and a host page in `pollan/static/`, no build step and no outside libraries (the router has no internet). Light and dark themes follow the device setting. |
 | **Redis** | Live state: the open question, who may answer, the answers themselves, what still needs saving, devices seen, and the events that drive live updates. |

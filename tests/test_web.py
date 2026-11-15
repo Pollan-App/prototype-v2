@@ -1,4 +1,4 @@
-"""The web app, driven through Starlette's test client (HTTP + websockets) on fakeredis."""
+"""The web app, driven through FastAPI's test client (HTTP + websockets) on fakeredis."""
 import csv
 import io
 import random
@@ -7,10 +7,11 @@ import time
 from contextlib import contextmanager
 
 import pytest
-from starlette.testclient import TestClient
+from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from pollan import config, live, sim, web
+from pollan import config, live, sim
+from pollan.api import create_app
 from tests.conftest import TEMPLATE
 
 HOST = ("host@gmail.com", "67")
@@ -18,7 +19,7 @@ HOST = ("host@gmail.com", "67")
 
 @pytest.fixture
 def client(db_path, db, r, poll):
-    with TestClient(web.create_app(db_path, r, flush_interval=0.1, student_url="http://10.0.0.5:8000")) as c:
+    with TestClient(create_app(db_path, r, flush_interval=0.1, student_url="http://10.0.0.5:8000")) as c:
         yield c
 
 
@@ -451,3 +452,57 @@ def test_simulator_follows_the_host(client, db_path, r):
     assert out["verdicts"][live.OK] > 5
     s = client.get(f"/sessions/{sid}/summary", headers=host).json()
     assert s["session"]["status"] == "ended" and s["present"] >= 4
+
+
+# --- the app's shape: every route, one error format ----------------------------------------------
+
+ROUTES = {
+    ("/", "GET"), ("/host", "GET"), ("/info", "GET"),
+    ("/auth/register", "POST"), ("/auth/login", "POST"), ("/auth/logout", "POST"), ("/auth/me", "GET"),
+    ("/polls", "GET"), ("/groups", "GET"),
+    ("/questions", "POST"), ("/questions", "GET"),
+    ("/questions/{qid:int}", "GET"), ("/questions/{qid:int}", "PUT"), ("/questions/{qid:int}", "DELETE"),
+    ("/questions/{qid:int}/responses", "GET"),
+    ("/sessions", "GET"), ("/sessions", "POST"), ("/sessions/current", "GET"), ("/sessions/{sid:int}", "GET"),
+    ("/sessions/{sid:int}/next", "POST"), ("/sessions/{sid:int}/stop", "POST"),
+    ("/sessions/{sid:int}/summary", "GET"), ("/sessions/{sid:int}/responses", "GET"),
+    ("/sessions/{sid:int}/export.csv", "GET"), ("/sessions/{sid:int}/export/{kind}", "GET"),
+    ("/ws/session/{sid:int}", "WS"), ("/ws/session/{sid:int}/host", "WS"),
+}
+
+
+def test_every_route_is_registered(db_path, r):
+    # the routers' own route lists (public API) rather than app.routes, whose nesting varies between FastAPI versions
+    from pollan.api.app import ROUTERS
+    app_routes = [route for route in create_app(db_path, r).routes if getattr(route, "path", "").startswith("/")]
+    found = set()
+    for route in [*app_routes, *(route for router in ROUTERS for route in router.routes)]:
+        methods = getattr(route, "methods", None)
+        if methods:
+            found |= {(route.path, m) for m in methods - {"HEAD"}}
+        elif route.path.startswith("/ws/"):
+            found.add((route.path, "WS"))
+    assert found == ROUTES
+
+
+def test_errors_always_have_the_same_shape(client):
+    host, _ = login(client, *HOST)
+    assert client.post("/auth/login", json=[1]).json() == {"error": "the body must be a JSON object"}
+    res = client.post("/auth/login", content=b"{bad", headers={"content-type": "application/json"})
+    assert res.status_code == 400 and res.json() == {"error": "the body must be JSON"}
+    res = client.post("/sessions", headers=host, json={"group_name": "CS101"})  # no poll_id
+    assert res.status_code == 422 and res.json()["error"].startswith("poll_id:")
+    res = client.put("/questions/1", headers=host, json={"colour": "red"})
+    assert res.status_code == 422 and "colour" in res.json()["error"]
+    assert client.get("/nope").json() == {"error": "Not Found"}
+    assert client.get("/sessions/abc", headers=host).status_code == 404
+
+
+def test_api_docs_are_off_unless_asked_for(db_path, r, monkeypatch):
+    with TestClient(create_app(db_path, r)) as c:
+        assert c.get("/docs").status_code == 404 and c.get("/openapi.json").status_code == 404
+    monkeypatch.setattr(config, "API_DOCS", True)
+    with TestClient(create_app(db_path, r)) as c:
+        assert c.get("/docs").status_code == 200
+        tags = {tag for op in c.get("/openapi.json").json()["paths"].values() for v in op.values() for tag in v["tags"]}
+        assert tags == {"auth", "info", "groups", "polls", "questions", "sessions", "results"}

@@ -6,7 +6,7 @@ The endpoints, the websocket protocol, password hashing, hashed tokens and the f
 
 | | Here | backend-prototype1 |
 |---|---|---|
-| Framework | Starlette, raw `sqlite3` with `schema.sql` | FastAPI, SQLAlchemy |
+| Framework | FastAPI, raw `sqlite3` with `schema.sql` | FastAPI, SQLAlchemy |
 | Live updates | Redis pub/sub, so another process (`simulate`) wakes the sockets too | in-process hub |
 | Ids | integers; a poll is named by its first heading | random session ids; poll id chosen at upload |
 | Answers | option **indexes** (ordering needs them; duplicate or LaTeX options stay unambiguous) | option text |
@@ -32,16 +32,35 @@ pollan/
   flush.py           Redis -> SQLite copy;   flusher.py  the background thread that runs it every 2 s
   summary.py         a session's results and raw answer lists, from SQLite;   exports.py  the CSV and Excel files
   sim.py             simulated students;   redisctl.py  start/stop a local Redis
-  web.py             the web app: pages, static files, start-up (see its docstring)
-  routes.py, sockets.py, hub.py, auth.py, context.py   the web app's HTTP, websockets, live wake-ups, accounts
+  auth.py            accounts: registering, signing in and out, finding a token's user
+  api/               the web app (FastAPI), transport only (see its docstring)
+    app.py           create_app: pages, static files, the {"error": ...} format, start-up and shutdown
+    deps.py          shared dependencies: context, SQLite connection, signed-in user / host, the session in the path
+    schemas.py       request bodies (Pydantic)
+    hub.py           Redis events -> websocket wake-ups;   context.py  what the handlers share
+    routers/         one file per resource, each an APIRouter:
+      auth.py          /auth/register, /auth/login, /auth/logout, /auth/me
+      info.py          /info
+      groups.py        /groups
+      polls.py         /polls
+      questions.py     /questions (upload, list), /questions/{id} (read, edit, delete), /questions/{id}/responses
+      sessions.py      /sessions (list, start), /sessions/current, /sessions/{id}, /next, /stop
+      results.py       /sessions/{id}/summary, /responses, /export.csv, /export/{kind}
+      live.py          WS /ws/session/{id} (students) and /ws/session/{id}/host
   static/            the student and host pages (no build step), style.css and the font
 seed/                sample_poll.md, users.sql (fake users, plain demo passwords that `seed` hashes), groups.sql
 tests/               pytest suite
 ```
 
-Modules only import from modules above them in this order, so nothing low-level depends on the web or the CLI: `errors`, `config`, `security`, `db`, `keys`, `qtypes`, `parser`, then `polls`, `flush`, `sessions`, `live`, `flusher`, then `summary`, `exports`, `sim`, then the web modules and `pollan.py`.
+Modules only import from modules above them in this order, so nothing low-level depends on the web or the CLI: `errors`, `config`, `security`, `db`, `keys`, `qtypes`, `parser`, then `polls`, `flush`, `sessions`, `live`, `flusher`, then `summary`, `exports`, `sim`, `auth`, then `pollan/api/` and `pollan.py`.
 
-The web modules hold no logic of their own: they authenticate, call `polls`, `sessions`, `live`, `summary` and `exports`, and send the result as JSON or over a websocket. The `pollan.py` commands do the same from the terminal.
+The `api` package holds no logic of its own: its routers authenticate (through the dependencies in `deps.py`), call `polls`, `sessions`, `live`, `summary` and `exports`, and send the result as JSON or over a websocket. The `pollan.py` commands do the same from the terminal.
+
+### Adding an endpoint
+
+Put it in the router of its resource in `pollan/api/routers/` (or a new router file, added to `ROUTERS` in `app.py`, for a new resource). Host-only routers declare `dependencies=[Depends(require_host)]` once; take `user=Depends(current_user)`, `db=Depends(get_db)`, `ctx=Depends(get_ctx)` or `info=Depends(session_info)` as needed. Write plain `def` endpoints (FastAPI runs them in a thread pool, which the blocking Redis and SQLite calls need); raise a `PollanError` subclass or `HTTPException`, and the app turns it into `{"error": ...}`. A JSON body gets a model in `schemas.py`. Add the route to `ROUTES` in `tests/test_web.py`.
+
+Setting `POLLAN_API_DOCS=1` serves the interactive API docs at `/docs` (and `/redoc`, `/openapi.json`). They are off by default because their scripts come from a CDN, which the offline Pi can't reach.
 
 ## How Redis is used
 
@@ -71,7 +90,7 @@ Logins are not in Redis: they are rows of the `tokens` table in SQLite.
 
 ### Live updates
 
-The websockets don't poll the data; they are woken up. [hub.py](pollan/hub.py) runs one thread that subscribes to `session:*:events`. For each event it wakes the host sockets of that session (any event) and that session's student sockets (question changes and the end, but not other students' answers). A woken socket reads the current state, and sends it only if it differs from what that client already has. A burst of answers is coalesced, the host gets at most one `results` message every 0.25 s, and sockets also re-check every 2 seconds in case an event was missed.
+The websockets don't poll the data; they are woken up. [api/hub.py](pollan/api/hub.py) runs one thread that subscribes to `session:*:events`. For each event it wakes the host sockets of that session (any event) and that session's student sockets (question changes and the end, but not other students' answers). A woken socket reads the current state, and sends it only if it differs from what that client already has. A burst of answers is coalesced, the host gets at most one `results` message every 0.25 s, and sockets also re-check every 2 seconds in case an event was missed.
 
 ### Durability and resuming
 

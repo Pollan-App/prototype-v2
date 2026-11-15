@@ -20,6 +20,10 @@ TOKEN_TTL_HOURS = 12
 EMAIL_DOMAIN = os.environ.get("POLLAN_EMAIL_DOMAIN", "stevens.edu")  # self-registration needs an @this email
 PASSWORD_MIN, PASSWORD_MAX = 8, 128
 
+# web app
+# /docs and /redoc load their scripts from a CDN, so they only work with internet access (e.g. on a laptop)
+API_DOCS = os.environ.get("POLLAN_API_DOCS", "") not in ("", "0")
+
 # websockets
 WS_AUTH_TIMEOUT = 10.0  # seconds a socket has to send its auth message
 WS_MAX_MESSAGE = 8192  # characters; longer messages are refused
