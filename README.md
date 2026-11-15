@@ -27,7 +27,7 @@ pip install -r requirements-dev.txt   # or requirements.txt to just run the app
 pytest
 ```
 
-`requirements.txt` lists what the app needs (`argon2-cffi`, `redis`, `fastapi`, `uvicorn`, `websockets`, `xlsxwriter`); `requirements-dev.txt` adds the test tools (`fakeredis`, `httpx`, `openpyxl` to read the workbook back, `pytest`). The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and are skipped if none is installed.
+`requirements.txt` lists what the app needs (`argon2-cffi`, `redis`, `fastapi`, `uvicorn`, `websockets`, `xlsxwriter`); `requirements-dev.txt` adds the test tools (`fakeredis`, `httpx2` for the web test client, `openpyxl` to read the workbook back, `pytest`). The tests run without a server (they use `fakeredis`); only the `init`/`close` and `nuke` tests start a real one on port 6391 and are skipped if none is installed.
 
 ### Commands
 Run them as `python pollan.py <command>`; `python pollan.py <command> --help` lists a command's options. For the demo, run `demo`, or `init`, `seed`, `upload` and `serve` in that order (see *Using the demo* below).

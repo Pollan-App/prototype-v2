@@ -1,7 +1,7 @@
 """Polls (uploaded question lists). Host only. Uploading a poll is POST /questions, in questions.py."""
 from fastapi import APIRouter, Depends
 
-from ... import polls
+from ...core import polls
 from ..deps import get_db, require_host
 
 router = APIRouter(prefix="/polls", tags=["polls"], dependencies=[Depends(require_host)])

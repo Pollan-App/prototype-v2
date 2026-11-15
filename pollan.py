@@ -10,9 +10,9 @@ from pathlib import Path
 import redis
 import uvicorn
 
-from pollan import config, db as pdb, exports, polls, redisctl, sessions, sim, summary
+from pollan.core import config, db as pdb, exports, polls, redisctl, sessions, sim, summary
 from pollan.api import create_app
-from pollan.errors import PollanError
+from pollan.core.errors import PollanError
 
 
 def make_redis(args):

@@ -1,9 +1,9 @@
 """Questions: upload a poll file, list, read, edit and delete questions, and every answer to one. Host only."""
 from fastapi import APIRouter, Depends
 
-from ... import polls, sessions
-from ...flush import flush
-from ...summary import responses
+from ...core import polls, sessions
+from ...core.flush import flush
+from ...core.summary import responses
 from ..deps import get_ctx, get_db, require_host
 from ..schemas import QuestionUpdate, UploadBody
 

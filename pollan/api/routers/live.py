@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect
 
-from ... import config, keys, live, sessions
-from ...security import hash_token
+from ...core import config, keys, live, sessions
+from ...core.security import hash_token
 from ..deps import get_ctx
 from ..hub import wait_for
 

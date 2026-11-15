@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]  # the repository (this file is pollan/core/config.py)
 
 DB_PATH = Path(os.environ.get("POLLAN_DB", ROOT / "pollan.db"))
 REDIS_URL = os.environ.get("POLLAN_REDIS", "redis://localhost:6379/0")

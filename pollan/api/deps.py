@@ -8,8 +8,8 @@ asking about a missing session gets 403, not 404.
 from fastapi import Depends, HTTPException, Request
 from starlette.requests import HTTPConnection
 
-from .. import sessions
-from ..flush import flush
+from ..core import sessions
+from ..core.flush import flush
 
 
 def get_ctx(conn: HTTPConnection):

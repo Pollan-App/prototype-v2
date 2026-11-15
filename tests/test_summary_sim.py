@@ -1,8 +1,8 @@
 import csv
 import random
 
-from pollan import exports, live, polls, qtypes, sessions, sim, summary as summaries
-from pollan.errors import Conflict
+from pollan.core import exports, live, polls, qtypes, sessions, sim, summary as summaries
+from pollan.core.errors import Conflict
 from tests.test_store import qid
 
 
@@ -136,7 +136,7 @@ def test_simulator_answers_every_type_validly(db, r, poll):
 
 
 def test_answer_counts_keeps_whole_answers_and_emoji():
-    from pollan.live import answer_counts
+    from pollan.core.live import answer_counts
     got = answer_counts(["Deadlock 🔒", "deadlock  🔒", "Deadlock 🔒", "race conditions", "   ", "🎉"])
     assert got == {"Deadlock 🔒": 3, "race conditions": 1, "🎉": 1}
     assert list(got)[0] == "Deadlock 🔒"

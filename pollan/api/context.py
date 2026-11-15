@@ -1,8 +1,8 @@
 """What the web handlers share: the Redis connection, SQLite access, the event hub and logins."""
 from contextlib import closing
 
-from ..auth import Auth
-from ..db import connect
+from ..core.auth import Auth
+from ..core.db import connect
 from .hub import Hub
 
 

@@ -19,20 +19,21 @@ The endpoints, the websocket protocol, password hashing, hashed tokens and the f
 ```
 pollan.py            the command line (argument parsing and one small function per command)
 pollan/
-  errors.py          PollanError (a problem the user can fix) and NotFound / Conflict / Invalid, with HTTP statuses
-  config.py, db.py   settings; opening SQLite, seeding, timestamps
-  security.py        argon2 password hashing, login tokens and their SHA-256
-  schema.sql         the SQLite tables
-  parser.py          poll markdown -> questions
-  qtypes.py          the question types: validate, grade, show and tally an answer, check a definition (one class per type)
-  keys.py            Redis key names and how entries inside them are encoded
-  polls.py           saving a poll; listing, editing and deleting its questions
-  sessions.py        starting, advancing and ending a session; finding sessions; resuming after a crash
-  live.py            while a question is open: fetching it, answering, device checks, the host's live results
-  flush.py           Redis -> SQLite copy;   flusher.py  the background thread that runs it every 2 s
-  summary.py         a session's results and raw answer lists, from SQLite;   exports.py  the CSV and Excel files
-  sim.py             simulated students;   redisctl.py  start/stop a local Redis
-  auth.py            accounts: registering, signing in and out, finding a token's user
+  core/              the logic and storage, used by both the web app and the CLI (imports neither)
+    errors.py          PollanError (a problem the user can fix) and NotFound / Conflict / Invalid, with HTTP statuses
+    config.py, db.py   settings; opening SQLite, seeding, timestamps
+    security.py        argon2 password hashing, login tokens and their SHA-256
+    schema.sql         the SQLite tables
+    parser.py          poll markdown -> questions
+    qtypes.py          the question types: validate, grade, show and tally an answer, check a definition (one class per type)
+    keys.py            Redis key names and how entries inside them are encoded
+    polls.py           saving a poll; listing, editing and deleting its questions
+    sessions.py        starting, advancing and ending a session; finding sessions; resuming after a crash
+    live.py            while a question is open: fetching it, answering, device checks, the host's live results
+    flush.py           Redis -> SQLite copy;   flusher.py  the background thread that runs it every 2 s
+    summary.py         a session's results and raw answer lists, from SQLite;   exports.py  the CSV and Excel files
+    sim.py             simulated students;   redisctl.py  start/stop a local Redis
+    auth.py            accounts: registering, signing in and out, finding a token's user
   api/               the web app (FastAPI), transport only (see its docstring)
     app.py           create_app: pages, static files, the {"error": ...} format, start-up and shutdown
     deps.py          shared dependencies: context, SQLite connection, signed-in user / host, the session in the path
@@ -52,9 +53,9 @@ seed/                sample_poll.md, users.sql (fake users, plain demo passwords
 tests/               pytest suite
 ```
 
-Modules only import from modules above them in this order, so nothing low-level depends on the web or the CLI: `errors`, `config`, `security`, `db`, `keys`, `qtypes`, `parser`, then `polls`, `flush`, `sessions`, `live`, `flusher`, then `summary`, `exports`, `sim`, `auth`, then `pollan/api/` and `pollan.py`.
+The modules in `core` only import from modules above them in this order: `errors`, `config`, `security`, `db`, `keys`, `qtypes`, `parser`, then `polls`, `flush`, `sessions`, `live`, `flusher`, then `summary`, `exports`, `sim`, `auth`, `redisctl`. Nothing in `core` imports `pollan.api` or `pollan.py`, so the logic can be tested, or driven from the terminal, without the web app.
 
-The `api` package holds no logic of its own: its routers authenticate (through the dependencies in `deps.py`), call `polls`, `sessions`, `live`, `summary` and `exports`, and send the result as JSON or over a websocket. The `pollan.py` commands do the same from the terminal.
+The `api` package holds no logic of its own: its routers authenticate (through the dependencies in `deps.py`), call `core`'s `polls`, `sessions`, `live`, `summary` and `exports`, and send the result as JSON or over a websocket. The `pollan.py` commands do the same from the terminal. Both import it as `from pollan.core import sessions` (or `from ..core import ...` inside `api`).
 
 ### Adding an endpoint
 
@@ -64,7 +65,7 @@ Setting `POLLAN_API_DOCS=1` serves the interactive API docs at `/docs` (and `/re
 
 ## How Redis is used
 
-Redis holds everything about a session while it is running. SQLite receives the answers (and the session's open and close times); once a session ends its Redis keys are deleted and SQLite is the only copy. Key names are built only in [pollan/keys.py](pollan/keys.py), which also documents each key.
+Redis holds everything about a session while it is running. SQLite receives the answers (and the session's open and close times); once a session ends its Redis keys are deleted and SQLite is the only copy. Key names are built only in [pollan/core/keys.py](pollan/core/keys.py), which also documents each key.
 
 | Key | Type | Holds |
 |---|---|---|
@@ -82,7 +83,7 @@ Logins are not in Redis: they are rows of the `tokens` table in SQLite.
 
 1. **Start** (`sessions.start_session`): the group's members are added to `members`, then `open_question` writes `state` for question 1 and publishes `question_changed`. The `question` field never contains the correct answers; those sit beside it in `correct`.
 2. **Device check** (`live.check_device`, when a student's socket signs in or an answer comes from a new fingerprint): the email is added to the device's set. If someone else is already in it, an alert is appended to `alerts` and `alert` is published. With the `block` policy the student is taken back out of the set and refused.
-3. **Answer** (`live.submit_answer`): the answer is refused unless the session is running, the student may take part, and the question id is the open one. The submission is then checked and normalised by its question type ([qtypes.py](pollan/qtypes.py)), written to the `answers` hash (replacing any earlier answer by the same student), the entry is added to `dirty`, and `answer` is published.
+3. **Answer** (`live.submit_answer`): the answer is refused unless the session is running, the student may take part, and the question id is the open one. The submission is then checked and normalised by its question type ([qtypes.py](pollan/core/qtypes.py)), written to the `answers` hash (replacing any earlier answer by the same student), the entry is added to `dirty`, and `answer` is published.
 4. **Live results** (`live.live_stats`): the host's bars are computed from the `answers` hash every time, not kept in counters, so a changed answer can't make them drift. The roster (who has answered) comes from `members` and the users table.
 5. **Flush** (`flush.flush`, run every 2 seconds by `flusher.py`, and before results are read): entries are popped out of `dirty` first, then their answers are read and upserted into SQLite. If the SQLite write fails the entries go back into `dirty`. An answer that arrives mid-flush re-marks itself dirty, so it goes out on the next round.
 6. **Next question** (`sessions.next_question`): refused on the last question. Otherwise `current_question_id` is blanked first, which stops new answers, then everything is flushed, the question is closed in SQLite, and the next one is opened.
@@ -100,7 +101,7 @@ On the next `serve`, `sessions.resume` picks up every session still marked runni
 
 ## SQLite schema
 
-The tables are `users`, `tokens`, `polls`, `questions`, `groups`, `sessions`, `session_questions` and `answers`; the full DDL, with constraints and comments, is in [pollan/schema.sql](pollan/schema.sql).
+The tables are `users`, `tokens`, `polls`, `questions`, `groups`, `sessions`, `session_questions` and `answers`; the full DDL, with constraints and comments, is in [pollan/core/schema.sql](pollan/core/schema.sql).
 
 `questions.type` is one of `mcq`, `msq`, `frq`, `slider`, `order`. A submission is a JSON list of option indexes (`mcq`/`msq`), `[value]` (`slider`), the item indexes in the student's order (`order`), or the raw text (`frq`). `sessions.group_name` is NULL for a session open to everyone.
 
@@ -198,7 +199,7 @@ The host only listens; commands go through the HTTP endpoints.
 
 ## Adding a question type
 
-1. A class in [pollan/qtypes.py](pollan/qtypes.py) (how an answer is validated, graded, shown as text, tallied, randomly generated for the simulator, and how a definition is checked), registered in `TYPES`.
-2. A `#tag` and its parsing rules in [pollan/parser.py](pollan/parser.py).
+1. A class in [pollan/core/qtypes.py](pollan/core/qtypes.py) (how an answer is validated, graded, shown as text, tallied, randomly generated for the simulator, and how a definition is checked), registered in `TYPES`.
+2. A `#tag` and its parsing rules in [pollan/core/parser.py](pollan/core/parser.py).
 3. An input in [pollan/static/student.js](pollan/static/student.js) (`inputs`) and its text in `answerText`, and, if it is not a set of bars or a list of answers, a view in [pollan/static/host.js](pollan/static/host.js). Its pill and name go in `TYPE_TAGS` and `TYPE_NAMES` in `common.js`.
 4. Add it to the `type` constraint in `schema.sql` and to `tests/test_qtypes.py`.

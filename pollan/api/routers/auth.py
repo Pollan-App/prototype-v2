@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 
-from ...security import hash_token
+from ...core.security import hash_token
 from ..deps import bearer_token, current_user, get_ctx
 from ..schemas import LoginBody, RegisterBody
 

@@ -14,9 +14,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import config
-from ..errors import PollanError
-from ..flusher import Flusher
+from ..core import config
+from ..core.errors import PollanError
+from ..core.flusher import Flusher
 from .context import AppContext
 from .routers import auth, groups, info, live, polls, questions, results, sessions
 

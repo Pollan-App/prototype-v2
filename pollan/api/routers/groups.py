@@ -1,7 +1,7 @@
 """Groups (classes) a session can be started for. Host only."""
 from fastapi import APIRouter, Depends
 
-from ... import sessions
+from ...core import sessions
 from ..deps import get_db, require_host
 
 router = APIRouter(prefix="/groups", tags=["groups"], dependencies=[Depends(require_host)])

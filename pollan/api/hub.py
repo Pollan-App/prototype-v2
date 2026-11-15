@@ -14,7 +14,7 @@ import logging
 import threading
 from contextlib import contextmanager
 
-from .. import keys
+from ..core import keys
 
 log = logging.getLogger("pollan")
 

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from pollan import config, live, sim
+from pollan.core import config, live, sim
 from pollan.api import create_app
 from tests.conftest import TEMPLATE
 
@@ -436,7 +436,7 @@ def test_simulator_follows_the_host(client, db_path, r):
     out = {}
 
     def run():
-        from pollan import db as pdb
+        from pollan.core import db as pdb
         conn = pdb.connect(db_path, init=False)
         out["verdicts"] = sim.run_simulation(conn, r, sid, 5, rng=random.Random(3), window=0.4, log=lambda *_: None,
                                              tick=0.02)

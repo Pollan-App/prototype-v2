@@ -1,6 +1,6 @@
 import pytest
 
-from pollan.parser import ParseError, parse_markdown
+from pollan.core.parser import ParseError, parse_markdown
 from tests.conftest import TEMPLATE
 
 
