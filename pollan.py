@@ -10,8 +10,9 @@ from pathlib import Path
 import redis
 import uvicorn
 
-from pollan import config, db as pdb, exports, polls, redisctl, sessions, sim, summary, web
-from pollan.errors import PollanError
+from pollan.core import config, db as pdb, exports, polls, redisctl, sessions, sim, summary
+from pollan.api import create_app
+from pollan.core.errors import PollanError
 
 
 def make_redis(args):
@@ -123,7 +124,7 @@ def cmd_serve(args):
           "`pollan.py recover` ends it instead)", flush=True)
     try:
         # connected browsers keep websockets open; don't let them hold up shutdown
-        uvicorn.run(web.create_app(args.db, r, student_url=student_url), host=args.host, port=args.port,
+        uvicorn.run(create_app(args.db, r, student_url=student_url), host=args.host, port=args.port,
                     log_level="warning", timeout_graceful_shutdown=2)
     except KeyboardInterrupt:
         pass

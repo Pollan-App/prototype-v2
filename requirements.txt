@@ -1,6 +1,6 @@
 argon2-cffi
 redis
-starlette
+fastapi
 uvicorn
 websockets
 xlsxwriter

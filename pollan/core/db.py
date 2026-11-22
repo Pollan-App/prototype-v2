@@ -13,9 +13,13 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-def connect(path=None, init=True):
-    """Open the SQLite DB with FKs on and WAL mode, creating the schema unless init=False."""
-    conn = sqlite3.connect(str(path or config.DB_PATH), timeout=5)
+def connect(path=None, init=True, check_same_thread=True):
+    """Open the SQLite DB with FKs on and WAL mode, creating the schema unless init=False.
+
+    check_same_thread=False lets a connection that only one request uses at a time move between worker threads
+    (FastAPI may open, use and close a request's connection on different threads).
+    """
+    conn = sqlite3.connect(str(path or config.DB_PATH), timeout=5, check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")

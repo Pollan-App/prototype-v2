@@ -1,8 +1,8 @@
 """What the web handlers share: the Redis connection, SQLite access, the event hub and logins."""
 from contextlib import closing
 
-from .auth import Auth
-from .db import connect
+from ..core.auth import Auth
+from ..core.db import connect
 from .hub import Hub
 
 
@@ -16,3 +16,7 @@ class AppContext:
     def db(self):
         """A fresh SQLite connection, closed when the `with` block ends (handlers run in worker threads)."""
         return closing(connect(self.db_path, init=False))
+
+    def request_db(self):
+        """A connection for one HTTP request (see deps.get_db), allowed to move between worker threads."""
+        return closing(connect(self.db_path, init=False, check_same_thread=False))

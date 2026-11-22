@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import redis
 
-from pollan import exports, live, redisctl, sessions, summary as summaries
-from pollan.errors import PollanError
+from pollan.core import exports, live, redisctl, sessions, summary as summaries
+from pollan.core.errors import PollanError
 from tests.test_store import qid
 
 ROOT = Path(__file__).resolve().parent.parent

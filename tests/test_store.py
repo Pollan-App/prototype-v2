@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from pollan import config, flush, flusher, keys, live, polls, sessions
-from pollan.errors import Conflict, Invalid, NotFound, PollanError
-from pollan.live import CLOSED, INVALID, NOT_MEMBER, OK
+from pollan.core import config, flush, flusher, keys, live, polls, sessions
+from pollan.core.errors import Conflict, Invalid, NotFound, PollanError
+from pollan.core.live import CLOSED, INVALID, NOT_MEMBER, OK
 from tests.conftest import TEMPLATE
 
 IN = "0@gmail.com"  # CS101 member
@@ -325,7 +325,7 @@ def test_open_session_takes_every_user(db, r, poll):
     other = sessions.start_session(db, r, poll, "")  # several open sessions may run at once
     assert sessions.find_running_session(db, OUT) == other
     sessions.end_session(db, r, sid)
-    from pollan.summary import session_summary
+    from pollan.core.summary import session_summary
     s = session_summary(db, sid)
     assert s["open"] and s["total"] == s["present"] == 1 and s["absent"] == []
     assert [x["group_name"] for x in sessions.list_sessions(db)] == [None, None]

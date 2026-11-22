@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from pollan import parser, qtypes
+from pollan.core import parser, qtypes
 
 QUESTIONS = {
     "mcq": {"type": "mcq", "options": ["a", "b", "c"], "correct": [1]},

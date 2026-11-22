@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]  # the repository (this file is pollan/core/config.py)
 
 DB_PATH = Path(os.environ.get("POLLAN_DB", ROOT / "pollan.db"))
 REDIS_URL = os.environ.get("POLLAN_REDIS", "redis://localhost:6379/0")
@@ -19,6 +19,10 @@ FRQ_MAX_CHARS = 512
 TOKEN_TTL_HOURS = 12
 EMAIL_DOMAIN = os.environ.get("POLLAN_EMAIL_DOMAIN", "stevens.edu")  # self-registration needs an @this email
 PASSWORD_MIN, PASSWORD_MAX = 8, 128
+
+# web app
+# /docs and /redoc load their scripts from a CDN, so they only work with internet access (e.g. on a laptop)
+API_DOCS = os.environ.get("POLLAN_API_DOCS", "") not in ("", "0")
 
 # websockets
 WS_AUTH_TIMEOUT = 10.0  # seconds a socket has to send its auth message
