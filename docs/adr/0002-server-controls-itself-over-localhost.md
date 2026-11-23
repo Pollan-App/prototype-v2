@@ -1,0 +1,7 @@
+# The server stops itself over HTTP; no pid file
+
+`end-session` and `end-server` on the command line are thin clients. They call host-only endpoints on the running server (`POST /sessions/current/end`, `POST /server/stop`). Requests that come from the loopback address skip the login, because only someone on the machine itself can make them. The same endpoints serve the host's buttons in the web interface. Ctrl+C in the `start` terminal runs the same graceful shutdown.
+
+**Why:** a pid file and signals are POSIX-shaped and behave differently on Windows. Calling the server works the same on every OS, and the logic lives once, in the server. The web interface needs these endpoints anyway.
+
+**Consequence:** the repo starts Redis itself as a child of `start` and stops it during shutdown. Redis does not run natively on Windows (it needs WSL or similar), so Windows is a convenience, not a target.

@@ -1,0 +1,12 @@
+# Copy to data/config.toml and edit. Read once, at startup.
+
+port = 8000
+registration_email_domain = ""      # empty: any email may register
+min_password_length = 8
+token_ttl_hours = 12
+fingerprint_policy = "alert"        # "alert" or "block"
+flush_interval_seconds = 1
+
+[participation]                     # what counts as "present" in attendance
+mode = "any"                        # "any": answered at least one question; "fraction": see below
+min_fraction = 0.5                  # used when mode = "fraction"

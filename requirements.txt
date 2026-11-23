@@ -3,4 +3,3 @@ redis
 fastapi
 uvicorn
 websockets
-xlsxwriter
