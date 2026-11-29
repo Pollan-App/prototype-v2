@@ -22,19 +22,28 @@ def data_dir(tmp_path, monkeypatch):
 
 @pytest.fixture
 def make_client(data_dir):
-    """make_client(**config) -> a TestClient with the app started (startup has run)."""
+    """make_client(**config) -> a TestClient with the app started (startup has run).
+
+    Each client gets its own fake Redis server unless `redis_server` is passed, so a second
+    client on the same server is a restart with Redis intact, and on a new one a restart
+    that lost Redis. `c.redis_server.connected = False` makes Redis fail; `c.redis` is a
+    synchronous client on the same server, for looking at the pollan:live:* keys."""
     clients = []
 
-    def make(client_addr=("testclient", 50000), **overrides):
+    def make(client_addr=("testclient", 50000), redis_server=None, **overrides):
         config = load_config(write_config(data_dir / "config.toml", **overrides))
-        app = create_app(config, data_dir, fakeredis.FakeAsyncRedis())
+        server = redis_server or fakeredis.FakeServer()
+        app = create_app(config, data_dir, fakeredis.FakeAsyncRedis(server=server))
         c = TestClient(app, client=client_addr)
         c.__enter__()
+        c.redis_server = server
+        c.redis = fakeredis.FakeRedis(server=server, decode_responses=True)
         clients.append(c)
         return c
 
     yield make
     for c in clients:
+        c.redis_server.connected = True
         c.__exit__(None, None, None)
 
 

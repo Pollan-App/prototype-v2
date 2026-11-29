@@ -68,3 +68,91 @@ def contains_key(obj, needle):
     if isinstance(obj, list):
         return any(contains_key(v, needle) for v in obj)
     return False
+
+
+# ---- sessions and websockets ----
+
+def token_of(headers):
+    return headers["Authorization"].removeprefix("Bearer ")
+
+
+def start_session(client, host_headers, questions, group_id=None, title="Live poll"):
+    """Creates a poll and starts a session on it. Returns (session, poll)."""
+    poll = client.post("/polls", json={"title": title, "questions": questions}, headers=host_headers)
+    assert poll.status_code == 201, poll.text
+    s = client.post("/sessions", json={"poll_id": poll.json()["poll_id"], "group_id": group_id}, headers=host_headers)
+    assert s.status_code == 201, s.text
+    return s.json(), poll.json()
+
+
+def join(client, headers, fingerprint="device-1"):
+    """Opens the participant socket and authenticates. Use as a context manager."""
+    ws = client.websocket_connect("/ws/session/current")
+    session = ws.__enter__()
+    session.send_json({"type": "auth", "token": token_of(headers), "fingerprint": fingerprint})
+    return _Joined(ws, session)
+
+
+def watch(client, host_headers):
+    """Opens the host socket and authenticates. Use as a context manager."""
+    ws = client.websocket_connect("/ws/session/current/host")
+    session = ws.__enter__()
+    session.send_json({"type": "auth", "token": token_of(host_headers)})
+    return _Joined(ws, session)
+
+
+class _Joined:
+    def __init__(self, cm, session):
+        self.cm, self.session = cm, session
+
+    def __enter__(self):
+        return self.session
+
+    def __exit__(self, *exc):
+        return self.cm.__exit__(*exc)
+
+
+def receive(ws, type_, limit=50):
+    """Reads messages until one of this type arrives, and returns it."""
+    for _ in range(limit):
+        msg = ws.receive_json()
+        if msg["type"] == type_:
+            return msg
+    raise AssertionError(f"no {type_!r} message in {limit} messages")
+
+
+def receive_until(ws, type_, predicate, limit=50):
+    """Reads messages until one of this type satisfies the predicate, and returns it."""
+    for _ in range(limit):
+        msg = ws.receive_json()
+        if msg["type"] == type_ and predicate(msg):
+            return msg
+    raise AssertionError(f"no matching {type_!r} message in {limit} messages")
+
+
+def answer(ws, question_id, submission, fingerprint="device-1"):
+    ws.send_json({"type": "answer", "question_id": question_id, "submission": submission,
+                  "fingerprint": fingerprint})
+    msg = ws.receive_json()
+    assert msg["type"] in ("answer_ack", "error"), msg
+    return msg
+
+
+def close_code(ws):
+    """Reads until the server closes the socket, and returns the close code."""
+    from starlette.websockets import WebSocketDisconnect
+    try:
+        for _ in range(50):
+            ws.receive_json()
+    except WebSocketDisconnect as e:
+        return e.code
+    raise AssertionError("the socket stayed open")
+
+
+def db_rows(data_dir, sql, params=()):
+    import sqlite3
+    db = sqlite3.connect(data_dir / "pollan.db")
+    db.row_factory = sqlite3.Row
+    rows = [dict(r) for r in db.execute(sql, params).fetchall()]
+    db.close()
+    return rows

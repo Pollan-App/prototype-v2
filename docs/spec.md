@@ -250,7 +250,7 @@ Authenticated calls send `Authorization: Bearer <token>`. Request and response b
 
 | Endpoint | Who | Request | Success | Errors |
 |---|---|---|---|---|
-| `POST /sessions` | host | `{poll_id, group_id}` (`group_id` may be `null`) | 201, the session; question 1 is open | 400, 404 poll or group, 409 a session is running |
+| `POST /sessions` | host | `{poll_id, group_id}` (`group_id` may be `null`) | 201, the session as `GET /sessions` lists it; question 1 is open | 400, 404 poll or group, 409 a session is running |
 | `GET /sessions` | host | none | 200 `[{session_id, poll_id, title, group_id, group_name, status, start_time, end_time, present, roster_size}]`, newest first | |
 | `GET /sessions/current` | anyone signed in | none | 200 `{session: null}`, or `{session: {session_id, title, group_name, allowed}}` | |
 | `POST /sessions/current/next` | host | none | 200 `{position, total}` | 404 no session, 409 last question, 503 |
@@ -297,7 +297,7 @@ Authenticated calls send `Authorization: Bearer <token>`. Request and response b
 
 ## Websockets
 
-Both sockets take `{"type": "auth", "token": ...}` as the first message (a participant adds `"fingerprint"`), within a timeout. Tokens stay out of URLs.
+Both sockets take `{"type": "auth", "token": ...}` as the first message (a participant adds `"fingerprint"`, a non-empty string; without it the socket closes with 4400), within a timeout. Tokens stay out of URLs.
 
 | Socket | Server to client | Client to server |
 |---|---|---|
@@ -309,15 +309,15 @@ Every message is a JSON object with a `type` field.
 **Participant messages**
 
 - `question`: `{session: {session_id, title, group_name}, question: {question_id, position, total, type, prompt, options | min, max}, saved}`. Sent when the socket connects (so late joiners and reconnecting pages get the open question) and on every "next". For `order`, `options` comes in the session's shuffled order as `[{index, text}]`, `index` being the original numbering. `saved` is this participant's stored submission for the question, or `null`. Correct answers are never included.
-- `answer_ack`: `{question_id, submission, timestamp}`, once the response is in Redis.
-- `error`: `{code, detail}`, `detail` being a sentence fit to show. Codes: `invalid_submission`, `question_closed`, `unavailable`, `unauthorized`, `device_blocked`.
+- `answer_ack`: `{question_id, submission, timestamp}`, once the response is in Redis. `submission` is the stored form (an `msq` list sorted, an `frq` text trimmed), and any timestamp the client sends is ignored.
+- `error`: `{code, detail}`, `detail` being a sentence fit to show. Codes: `invalid_submission`, `question_closed`, `unavailable`, `unauthorized`, `device_blocked`. After `unauthorized` the socket closes with 4401, and after `device_blocked` with 4403; after the others it stays open.
 - `session_ended`: then the socket closes with 4410.
 
 A participant not on the roster is closed with 4403 when connecting.
 
 **Host messages**
 
-- `results`, sent on connect and after every event (or as `host_view_max_updates_per_second` allows):
+- `results`, sent on connect and after every event (or as `host_view_max_updates_per_second` allows). Events are: a response, a participant socket connecting or closing, "next", and a device alert.
 
   ```
   {session: {session_id, title, group_name},
@@ -330,7 +330,7 @@ A participant not on the roster is closed with 4403 when connecting.
   ```
 
   With a group, `people` is the roster. With no group, it is everyone who has connected or responded in this session; it is live only and never stored, so attendance still counts responses alone. `roster_size` is `null` with no group.
-- `fingerprint_alert`: `{email, also_seen_as: [emails], blocked}`.
+- `fingerprint_alert`: `{email, also_seen_as: [emails], blocked}`. In `shared_devices`, each `emails` list is sorted.
 - `session_ended`.
 
 Showing or hiding the correct answer is done in the host's page only; the server is not involved.
