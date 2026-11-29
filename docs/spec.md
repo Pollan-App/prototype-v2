@@ -341,15 +341,15 @@ Close codes: 4400 bad first message, 4401 unauthorized, 4403 forbidden (wrong ro
 
 | Command | Does |
 |---|---|
-| `start` | Starts Redis and the app in the foreground, prints the address, resumes a session left running by a crash. Ctrl+C shuts down gracefully, as `POST /server/stop` does, leaving a running session to resume |
+| `start` | Checks, in this order and before launching anything, the configuration, the database version and that `redis_port` is free, and exits 1 naming the problem. Then starts Redis and the app in the foreground, prints the address (and that it runs on the defaults when `config.toml` is missing), and resumes a session left running by a crash. Ctrl+C shuts down gracefully, as `POST /server/stop` does, leaving a running session to resume |
 | `seed` | Loads the JSON in `seed/`: participants `p01@example.test` to `p30@example.test` (password `pollan-demo`), two groups of 20 and 10 of them, and a sample poll with one question of each type. Skips what already exists, so it can be run twice |
-| `reset [--yes]` | Wipes SQLite and Redis after asking "Delete all data? [y/N]" (`--yes` skips the question; any answer but `y` or `yes` does nothing). It leaves an empty database with the schema in place. Refuses while the server is running |
+| `reset [--yes]` | Wipes SQLite and Redis after asking "Delete all data? [y/N]" (`--yes` skips the question; any answer but `y` or `yes` does nothing). It leaves an empty database with the schema in place and empties `data/redis/`. Refuses while the server is running |
 | `create-host EMAIL --first FIRST --last LAST` | Asks for the password twice, hidden, and creates the host. Refuses if a host already exists |
-| `simulate [--participants N]` | Signs in as N seeded participants (default 20) through the real HTTP API and websockets, answers each question with a random valid submission after 0.5 to 5 seconds, and exits when the session ends. Refuses if no session is running |
+| `simulate [--participants N]` | Signs in as N seeded participants (default 20, at most 30: `p01` to `pN`) through the real HTTP API and websockets, answers each question with a random valid submission after 0.5 to 5 seconds, and exits when the session ends. Refuses if no session is running |
 | `end-session` | Ends the running session and keeps the server up (calls the server). Prints "no session running" and succeeds if there is none |
 | `end-server` | Stops the server and Redis (calls the server) |
 
-Run as `python -m src <command>`. Exit codes: 0 success, 1 failure, 2 bad arguments. Errors are one sentence on stderr. `end-session` and `end-server` print "server is not running" and exit 1 when there is no server to call.
+Run as `python -m src <command>`. Exit codes: 0 success, 1 failure, 2 bad arguments. Errors are one sentence on stderr. `end-session`, `end-server` and `simulate` print "server is not running" and exit 1 when there is no server to call. They call `http://127.0.0.1:<port>`, with `port` from the configuration. The server is running when `GET /info` answers there.
 
 ## File structure
 
@@ -408,6 +408,7 @@ Python 3.11 or newer (Raspberry Pi OS Bookworm ships 3.11). `requirements.txt` h
 - `src.storage.sqlite.connect(path) -> sqlite3.Connection`, with the settings from *Storage*.
 - `src.cli.main(argv) -> int`, the exit code. The data folder is `POLLAN_DATA_DIR`, or `data/` when that is unset. Passwords are read with `getpass.getpass`, and confirmations with `input`.
 - A token's stored hash is the hex SHA-256 of the token string.
+- `POST /server/stop` answers, then calls `app.state.request_stop()`, which whoever runs uvicorn sets: `start` sets it to stop uvicorn (whose shutdown runs the final flush) and Redis; tests set their own.
 
 ## Pages
 

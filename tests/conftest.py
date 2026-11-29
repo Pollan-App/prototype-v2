@@ -1,9 +1,13 @@
 """Shared fixtures. The seams used here are listed in the spec, under *Tests*."""
 
 import getpass
+import threading
+import time
+from types import SimpleNamespace
 
 import fakeredis
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
@@ -98,3 +102,41 @@ def make_participant(client):
         return bearer(r.json()["token"])
 
     return make
+
+
+@pytest.fixture
+def live_server(data_dir):
+    """live_server(**config) -> a real server on 127.0.0.1:<port>, run by uvicorn in a thread, with a fake Redis.
+
+    It writes config.toml, so the CLI (end-session, end-server, simulate, reset) finds this server.
+    POST /server/stop calls app.state.request_stop, which here tells uvicorn to exit (spec: *Tests*).
+    The handle has: url, port, config, thread, stopped(timeout), and redis (a sync client on its Redis)."""
+    handles = []
+
+    def start(**overrides):
+        config = load_config(write_config(data_dir / "config.toml", **overrides))
+        server = fakeredis.FakeServer()
+        app = create_app(config, data_dir, fakeredis.FakeAsyncRedis(server=server))
+        uv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=config.port, log_level="warning"))
+        app.state.request_stop = lambda: setattr(uv, "should_exit", True)
+        thread = threading.Thread(target=uv.run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not uv.started and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert uv.started, "the test server did not start"
+
+        def stopped(timeout=10):
+            thread.join(timeout)
+            return not thread.is_alive()
+
+        handle = SimpleNamespace(url=f"http://127.0.0.1:{config.port}", port=config.port, config=config,
+                                 thread=thread, uvicorn=uv, stopped=stopped,
+                                 redis=fakeredis.FakeRedis(server=server, decode_responses=True))
+        handles.append(handle)
+        return handle
+
+    yield start
+    for h in handles:
+        h.uvicorn.should_exit = True
+        h.thread.join(10)
