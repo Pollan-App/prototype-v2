@@ -3,7 +3,7 @@
 The shared vocabulary for Pollan, a polling system that runs on a LAN so that people connected to the network can answer polls made by the host. Use these words in code, docs, the API and the UI.
 
 **Account**
-A registered identity, keyed by email, with a password, a display name and one role: host or participant.
+A registered identity, keyed by email, with a password, a first and last name, and one role: host or participant.
 _Avoid_: user, profile
 
 **Host**
@@ -19,7 +19,7 @@ A reusable, ordered set of questions written by the host. A poll does nothing un
 _Avoid_: quiz, survey, test
 
 **Question**
-One prompt in a poll, with a type that decides how participants answer it and how responses are tallied. It may mark a correct answer for the host to see; nothing is scored.
+One prompt in a poll, with a type that decides how participants answer it and how responses are tallied. It may mark a correct answer, which makes it a scored question.
 
 **Session**
 One live run of a poll. It is paced by the host, who moves through the questions one at a time, and it ends when the host ends it.
@@ -39,6 +39,10 @@ The value a participant sends for a question, in the shape its question type def
 **Response**
 One participant's submission to one question in one session, with when it arrived and the device it came from. Answering again replaces the earlier response. "Answer" is fine as a verb ("the participant answers"); the stored thing is a response.
 _Avoid_: vote, submission (for the whole record)
+
+**Score**
+How many of a poll's scored questions a participant answered correctly, out of how many scored questions the poll has. Optional: a poll with no correct answers has no score. A score has nothing to do with attendance.
+_Avoid_: grade, marks
 
 **Attendance**
 Who was present at a session. A participant is present when their responses meet the host's participation rule (at least one question, or at least a set fraction of the poll's questions); connecting alone does not count. A roster member who is not present is absent. A session with no group has no absentees.

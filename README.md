@@ -26,7 +26,9 @@ Spec first, then tests, then code. Tests are written from the spec, through the 
 - Questions and polls exist only in the database and are created through JSON. No markdown (ADR 0004).
 - The server controls itself over localhost HTTP. There is no pid file (ADR 0002).
 - Email is the account key. Five question types, pluggable. Excel export dropped.
-- One host per deployment, enforced by `create-host`. Nothing is scored: correct answers are optional and only shown to the host.
+- One host per deployment, enforced by `create-host`. Scoring is optional (a question with a correct answer is scored) and separate from attendance.
+- Accounts have a first and last name; people are listed by last name.
+- The host's live view updates after every response, with an optional cap in the configuration.
 - Starting a session opens its first question. Attendance counts responses only, under the rule copied into the session at start.
 - Stopping the server never ends a session: the next `start` resumes it.
 - Results are computed on demand from what is saved, never stored. Attendance divides by all the questions in the poll.
@@ -57,7 +59,7 @@ The database and storage side of the spec is settled (see *Storage* in the spec)
 - [x] **Session lifecycle.** Preconditions for starting (poll exists, has questions, group exists, none running), what "next" does on the last question, what a reconnecting or late participant receives, and what ending does to an open question.
 - [x] **Redis key names.** The exact keys and their encodings (the contents and rules are settled).
 - [x] **Results.** The exact summary fields, how attendance is computed, the fingerprint report, and the CSV columns and file names.
-- [x] **Accounts.** Email normalization, the rules for passwords and display names, login error behavior (no revealing which accounts exist), and what happens to tokens on `reset`.
+- [x] **Accounts.** Email normalization, the rules for passwords and names, login error behavior (no revealing which accounts exist), and what happens to tokens on `reset`.
 - [x] **Poll and group edits.** How duplicate, reorder, rename and assign work, and the rules when something is in use.
 - [x] **Configuration.** Defaults, validation, and what happens when `config.toml` is missing or invalid.
 - [x] **CLI behavior.** Arguments, output, exit codes, the confirmation on `reset`, and what the seed data contains (participants, groups, a sample poll in JSON).
@@ -77,7 +79,7 @@ The database and storage side of the spec is settled (see *Storage* in the spec)
 ### 3. `static/` changes
 
 1. Rename the `user` role to `participant`, and "student" to "participant" in the text.
-2. Use a single `display_name` instead of `first_name` and `last_name`, and drop the login call after registering.
+2. Drop the login call after registering, and list people by last name.
 3. Switch to `/sessions/current/...` and `WS /ws/session/current[/host]`, and use `group_id`, `name` and `participant_url`.
 4. Polls tab: a JSON box instead of the markdown box, showing the field-level errors.
 5. Remove the Excel workbook button.
@@ -87,4 +89,4 @@ The database and storage side of the spec is settled (see *Storage* in the spec)
 
 ### 4. Later
 
-Guest join by name. A results screen and a "reveal answer" button for participants. Editing the configuration from the web interface. Excel export. Login rate limiting. Attendance divided by the questions actually opened, for sessions ended early. A SQLite-only mode, to be tried in its own branch. A dedicated device-fingerprint library. A proper question builder in the host interface. Account changes (name, email, password) and what they mean for old results. Real schema migrations once there is data worth keeping.
+Guest join by name. A results screen and a "reveal answer" button for participants. Editing the configuration from the web interface. Excel export. Login rate limiting. Attendance divided by the questions actually opened, for sessions ended early. A SQLite-only mode, to be tried in its own branch. A dedicated device-fingerprint library. A proper question builder in the host interface. Account changes (name, email, password) and what they mean for old results. Real schema migrations once there is data worth keeping. A clock check for the Pi, to be tested on the hardware.

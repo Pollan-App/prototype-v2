@@ -4,7 +4,8 @@
 CREATE TABLE accounts (
     email         TEXT PRIMARY KEY,                 -- lowercase
     password_hash TEXT NOT NULL,                    -- argon2
-    display_name  TEXT NOT NULL,
+    first_name    TEXT NOT NULL,
+    last_name     TEXT NOT NULL,
     role          TEXT NOT NULL CHECK (role IN ('host', 'participant'))
 );
 

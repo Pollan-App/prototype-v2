@@ -8,6 +8,7 @@ min_password_length = 8
 token_ttl_hours = 12
 fingerprint_policy = "alert"        # "alert" or "block"
 flush_interval_seconds = 1
+host_view_max_updates_per_second = 0   # 0: update the host's live view after every response
 
 [participation]                     # what counts as "present" in attendance
 mode = "any"                        # "any": answered at least one question; "fraction": see below
