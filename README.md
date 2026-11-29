@@ -1,6 +1,6 @@
 # Pollan
 
-A LAN polling system for a Raspberry Pi behind a travel router with no internet. The host builds polls and runs them as sessions. Participants sign in on their own devices and answer. The host watches responses arrive live, then gets scores, attendance and CSV exports.
+A LAN polling system for a Raspberry Pi behind a travel router with no internet. The host builds polls and runs them as sessions. Participants sign in on their own devices and answer. The host watches responses arrive live, then gets attendance, the responses and CSV exports.
 
 **Status: being rebuilt from scratch.** There is no backend code yet. The old prototype is gone from the working tree and remains in git history. Only `static/` (the web pages) carries over, and it needs a few changes (see below).
 
@@ -8,7 +8,7 @@ A LAN polling system for a Raspberry Pi behind a travel router with no internet.
 
 | Object of the project| Description |
 |---|---|
-| [GLOSSARY.md](GLOSSARY.md) | The vocabulary: Host, Participant, Poll, Question, Session, Group, Response. Use these words everywhere. |
+| [GLOSSARY.md](GLOSSARY.md) | The vocabulary: Account, Host, Participant, Poll, Question, Session, Group, Roster, Submission, Response. Use these words everywhere. |
 | [docs/spec.md](docs/spec.md) | The rules, data, question types, API, websockets, CLI, configuration and file structure. |
 | [docs/adr/](docs/adr/) | Why the big decisions went the way they did. |
 | [src/storage/schema.sql](src/storage/schema.sql) | The database schema. |
@@ -26,6 +26,9 @@ Spec first, then tests, then code. Tests are written from the spec, through the 
 - Questions and polls exist only in the database and are created through JSON. No markdown (ADR 0004).
 - The server controls itself over localhost HTTP. There is no pid file (ADR 0002).
 - Email is the account key. Five question types, pluggable. Excel export dropped.
+- One host per deployment, enforced by `create-host`. Nothing is scored: correct answers are optional and only shown to the host.
+- Starting a session opens its first question. Attendance counts responses only, under the rule copied into the session at start.
+- Stopping the server never ends a session: the next `start` resumes it.
 - Results are computed on demand from what is saved, never stored. Attendance divides by all the questions in the poll.
 - Storage rules (SQLite settings, Redis contents, durability, recovery, failures, deletion) are in the spec's *Storage* section.
 - Code layout: `api/` (thin HTTP) calls `logic/` (the rules) calls `storage/` (plumbing).
@@ -36,30 +39,30 @@ Spec first, then tests, then code. Tests are written from the spec, through the 
 - [x] Vocabulary, spec (first draft), four ADRs
 - [x] Storage, Redis, recovery and failure rules
 - [x] Schema, config template, file structure
-- [ ] Spec details needed before tests (below)
+- [x] Spec details needed before tests (below)
 - [ ] Tests, then implementation (see build order)
 - [ ] `static/` changes
 
 ## Where we left off
 
-The database and storage side of the spec is settled (see *Storage* in the spec). Next session: write the API request and response bodies, starting with `/auth/*` (the first slice), then the remaining items in section 1 below. After that, tests from the spec, then code.
+The database and storage side of the spec is settled (see *Storage* in the spec). The rest of the spec is now settled too: every API body, the websockets, question types, results, configuration, the CLI, the Redis keys and the test plan. Next session: tests from the spec in the build order below, then code.
 
 ## To do
 
 ### 1. Finish the spec (before writing tests)
 
-- [ ] **API bodies.** Request and response JSON, status codes and error messages for every endpoint. The spec has only the endpoint list so far, and this is the biggest gap.
-- [ ] **Websocket messages.** The fields of `question`, `answer_ack`, `error`, `results`, `fingerprint_alert` and `session_ended`, and what the host's live `results` payload contains for each question type.
-- [ ] **Question types in detail.** The submission format and the tally output of each type, the limits (text length, option count, slider range, poll size), and the validation errors a bad definition produces.
-- [ ] **Session lifecycle.** Preconditions for starting (poll exists, has questions, group exists, none running), what "next" does on the last question, what a reconnecting or late participant receives, and what ending does to an open question.
-- [ ] **Redis key names.** The exact keys and their encodings (the contents and rules are settled).
-- [ ] **Results.** The exact summary fields, how score and attendance are computed, the fingerprint report, and the CSV columns and file names.
-- [ ] **Accounts.** Email normalization, the rules for passwords and display names, login error behavior (no revealing which accounts exist), and what happens to tokens on `reset`.
-- [ ] **Poll and group edits.** How duplicate, reorder, rename and assign work, and the rules when something is in use.
-- [ ] **Configuration.** Defaults, validation, and what happens when `config.toml` is missing or invalid.
-- [ ] **CLI behavior.** Arguments, output, exit codes, the confirmation on `reset`, and what the seed data contains (participants, groups, a sample poll in JSON).
-- [ ] **Test plan.** The test tooling (pytest, FastAPI's test client, fake Redis, a temporary database), and a list of cases per area.
-- [ ] **Dependencies.** Update `requirements*.txt` and settle the Python version.
+- [x] **API bodies.** Request and response JSON, status codes and error messages for every endpoint. Done: the error format, `/auth/*`, `/info`, groups, `/participants`, polls, sessions, results and server.
+- [x] **Websocket messages.** The fields of `question`, `answer_ack`, `error`, `results`, `fingerprint_alert` and `session_ended`, and what the host's live `results` payload contains for each question type.
+- [x] **Question types in detail.** Limits, definition errors, submission errors and tallies.
+- [x] **Session lifecycle.** Preconditions for starting (poll exists, has questions, group exists, none running), what "next" does on the last question, what a reconnecting or late participant receives, and what ending does to an open question.
+- [x] **Redis key names.** The exact keys and their encodings (the contents and rules are settled).
+- [x] **Results.** The exact summary fields, how attendance is computed, the fingerprint report, and the CSV columns and file names.
+- [x] **Accounts.** Email normalization, the rules for passwords and display names, login error behavior (no revealing which accounts exist), and what happens to tokens on `reset`.
+- [x] **Poll and group edits.** How duplicate, reorder, rename and assign work, and the rules when something is in use.
+- [x] **Configuration.** Defaults, validation, and what happens when `config.toml` is missing or invalid.
+- [x] **CLI behavior.** Arguments, output, exit codes, the confirmation on `reset`, and what the seed data contains (participants, groups, a sample poll in JSON).
+- [x] **Test plan.** The test tooling (pytest, FastAPI's test client, fake Redis, a temporary database), and a list of cases per area.
+- [x] **Dependencies.** Python 3.11+, `requirements.txt` and `requirements-dev.txt` (see *Tests* in the spec).
 
 ### 2. Tests, then code, in this order
 
@@ -74,13 +77,14 @@ The database and storage side of the spec is settled (see *Storage* in the spec)
 ### 3. `static/` changes
 
 1. Rename the `user` role to `participant`, and "student" to "participant" in the text.
-2. Use a single `display_name` instead of `first_name` and `last_name`.
-3. Switch to `/sessions/current/...` and `WS /ws/session/current[/host]`, and use `group_id`.
+2. Use a single `display_name` instead of `first_name` and `last_name`, and drop the login call after registering.
+3. Switch to `/sessions/current/...` and `WS /ws/session/current[/host]`, and use `group_id`, `name` and `participant_url`.
 4. Polls tab: a JSON box instead of the markdown box, showing the field-level errors.
 5. Remove the Excel workbook button.
 6. Add a basic groups screen.
 7. Add a "stop server" button for the host.
+8. Read the live `results` and `question` messages as now specified (`people`, `responded`, `connected`, `tally`; `order` options as `[{index, text}]`; `allowed`).
 
 ### 4. Later
 
-Guest join by name. A results screen and a "reveal answer" button for participants. Editing the configuration from the web interface. Excel export. Attendance divided by the questions actually opened, for sessions ended early. A SQLite-only mode, to be tried in its own branch. A dedicated device-fingerprint library. A proper question builder in the host interface. Account changes (name, email, password) and what they mean for old results. Real schema migrations once there is data worth keeping.
+Guest join by name. A results screen and a "reveal answer" button for participants. Editing the configuration from the web interface. Excel export. Login rate limiting. Attendance divided by the questions actually opened, for sessions ended early. A SQLite-only mode, to be tried in its own branch. A dedicated device-fingerprint library. A proper question builder in the host interface. Account changes (name, email, password) and what they mean for old results. Real schema migrations once there is data worth keeping.

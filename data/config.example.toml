@@ -1,6 +1,8 @@
 # Copy to data/config.toml and edit. Read once, at startup.
 
 port = 8000
+redis_port = 6391
+public_url = ""                     # the address participants open; empty: worked out from the LAN address
 registration_email_domain = ""      # empty: any email may register
 min_password_length = 8
 token_ttl_hours = 12

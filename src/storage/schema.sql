@@ -1,7 +1,7 @@
 -- The database schema. Opened with PRAGMA foreign_keys = ON and journal_mode = WAL.
 -- Timestamps are ISO 8601 UTC text. Version it with PRAGMA user_version (see db.py).
 
-CREATE TABLE participants (
+CREATE TABLE accounts (
     email         TEXT PRIMARY KEY,                 -- lowercase
     password_hash TEXT NOT NULL,                    -- argon2
     display_name  TEXT NOT NULL,
@@ -11,27 +11,27 @@ CREATE TABLE participants (
 -- one row per sign-in; only the token's SHA-256 is stored
 CREATE TABLE tokens (
     token_hash TEXT PRIMARY KEY,
-    email      TEXT NOT NULL REFERENCES participants(email) ON DELETE CASCADE,
+    email      TEXT NOT NULL REFERENCES accounts(email) ON DELETE CASCADE,
     expires_at TEXT NOT NULL
 );
 
 CREATE TABLE groups (
     group_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name     TEXT NOT NULL UNIQUE                   -- a label; can be renamed
+    name     TEXT NOT NULL UNIQUE COLLATE NOCASE    -- a label, unique ignoring case; can be renamed
 );
 
 -- hosts cannot be members: enforced in the service, since a CHECK cannot look at another table
 CREATE TABLE group_members (
     group_id INTEGER NOT NULL REFERENCES groups(group_id) ON DELETE CASCADE,
-    email    TEXT NOT NULL REFERENCES participants(email) ON DELETE CASCADE,
+    email    TEXT NOT NULL REFERENCES accounts(email) ON DELETE CASCADE,
     PRIMARY KEY (group_id, email)
 );
 
 CREATE TABLE polls (
     poll_id    INTEGER PRIMARY KEY AUTOINCREMENT,
-    title      TEXT NOT NULL UNIQUE,
+    title      TEXT NOT NULL UNIQUE COLLATE NOCASE,
     created_at TEXT NOT NULL,
-    creator    TEXT NOT NULL REFERENCES participants(email)
+    creator    TEXT NOT NULL REFERENCES accounts(email)
 );
 
 -- `type` and `prompt` are shared by every question type. Everything else lives in `data`, a JSON object whose
@@ -55,15 +55,17 @@ CREATE TABLE sessions (
     status              TEXT NOT NULL CHECK (status IN ('running', 'ended')),
     current_question_id INTEGER REFERENCES questions(question_id),
     start_time          TEXT NOT NULL,
-    end_time            TEXT
+    end_time            TEXT,
+    participation_mode         TEXT NOT NULL CHECK (participation_mode IN ('any', 'fraction')),   -- the attendance rule, copied from the configuration at start
+    participation_min_fraction REAL NOT NULL CHECK (participation_min_fraction BETWEEN 0 AND 1)
 );
 -- at most one running session (rule 1)
 CREATE UNIQUE INDEX one_running_session ON sessions(status) WHERE status = 'running';
 
--- The group's roster as it was when the session started (empty for a session with no group), so editing a group later cannot change old attendance.
+-- The session's roster: its group's members as they were when it started (empty for a session with no group), so editing a group later cannot change old attendance.
 CREATE TABLE session_members (
     session_id INTEGER NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    email      TEXT NOT NULL REFERENCES participants(email),
+    email      TEXT NOT NULL REFERENCES accounts(email),
     PRIMARY KEY (session_id, email)
 );
 
@@ -79,7 +81,7 @@ CREATE TABLE session_questions (
 CREATE TABLE responses (
     session_id  INTEGER NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
     question_id INTEGER NOT NULL REFERENCES questions(question_id),
-    email       TEXT NOT NULL REFERENCES participants(email),
+    email       TEXT NOT NULL REFERENCES accounts(email),
     submission  TEXT NOT NULL CHECK (json_valid(submission)),
     timestamp   TEXT NOT NULL,
     fingerprint TEXT,
