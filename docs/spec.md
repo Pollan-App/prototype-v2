@@ -133,13 +133,15 @@ Prompts are plain text. LaTeX and code are rendered by the frontend.
 **Limits.**
 
 - Poll: title trimmed, 1 to 120 characters, unique ignoring case; 1 to 100 questions (an empty poll cannot be saved, so a session never starts on one).
-- Prompt: 1 to 2000 characters.
-- `mcq`, `msq`, `order`: 2 to 10 options, each 1 to 200 characters after trimming, no duplicates.
+- Prompt: 1 to 2000 characters after trimming. Prompts and options are stored trimmed.
+- `mcq`, `msq`, `order`: 2 to 10 options, each 1 to 200 characters after trimming, no duplicates (compared after trimming, case-sensitive).
 - `correct` for `mcq` and `msq`: unique, valid option indexes. An `mcq` may have several.
 - `slider`: whole numbers, `min < max`, `max - min` at most 1000, and `correct` (optional) within the range.
+- Whole numbers and indexes are JSON integers: `1.5`, `"1"` and `true` are refused.
+- An omitted `correct` is returned as `[]` for `mcq` and `msq` and as `null` for `slider`. `order` and `frq` have no `correct` field.
 - `frq`: responses of at most 512 characters.
 
-**Invalid definitions** are refused with 400 and the **first** error found. `field` is a path into the request, such as `questions[2].options[1]`, and the message says it in words ("option 2 of question 3 is empty"). Unknown fields (`"corect"`, or `options` on an `frq`) and unknown types are refused the same way, so a typo never silently drops a correct answer.
+**Invalid definitions** are refused with 400 and the **first** error found, in request order: the title, then each question in turn (its type, its prompt, then its type's fields). `field` is a path into the request, such as `questions[2].options[1]`, and the message says it in words ("option 2 of question 3 is empty"). Unknown fields (`"corect"`, or `options` on an `frq`) and unknown types are refused the same way, so a typo never silently drops a correct answer.
 
 ## Accounts and login
 
@@ -238,7 +240,7 @@ Authenticated calls send `Authorization: Bearer <token>`. Request and response b
 | `PUT /polls/{id}` | `{title, questions: [...]}`, replacing the whole poll | 200, the poll | 400, 404, 409 used or title taken |
 | `PATCH /polls/{id}` | `{title}` | 200, the poll | 400, 404, 409 title taken |
 | `DELETE /polls/{id}` | none | 204 | 404, 409 used |
-| `POST /polls/{id}/duplicate` | `{title}` (optional) | 201, the new, unused poll | 404, 409 title taken |
+| `POST /polls/{id}/duplicate` | `{title}` (optional) | 201, the new, unused poll | 400, 404, 409 title taken |
 
 - A poll is edited whole: there are no endpoints for single questions. Positions follow the order of the `questions` array, and question ids are issued anew on every `PUT`, which is safe because only unused polls can be replaced.
 - `PATCH` renames, and works on used polls too: the title is a label, and summaries refer to polls by id.
