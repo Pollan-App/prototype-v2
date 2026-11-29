@@ -1,0 +1,71 @@
+"""Shared fixtures. The seams used here are listed in the spec, under *Tests*."""
+
+import getpass
+
+import fakeredis
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.app import create_app
+from src.cli import main as cli_main
+from src.config import load_config
+from tests.helpers import HOST_EMAIL, HOST_PASSWORD, write_config
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    d = tmp_path / "data"
+    d.mkdir()
+    monkeypatch.setenv("POLLAN_DATA_DIR", str(d))
+    return d
+
+
+@pytest.fixture
+def make_client(data_dir):
+    """make_client(**config) -> a TestClient with the app started (startup has run)."""
+    clients = []
+
+    def make(client_addr=("testclient", 50000), **overrides):
+        config = load_config(write_config(data_dir / "config.toml", **overrides))
+        app = create_app(config, data_dir, fakeredis.FakeAsyncRedis())
+        c = TestClient(app, client=client_addr)
+        c.__enter__()
+        clients.append(c)
+        return c
+
+    yield make
+    for c in clients:
+        c.__exit__(None, None, None)
+
+
+@pytest.fixture
+def client(make_client):
+    return make_client()
+
+
+@pytest.fixture
+def run_cli(data_dir, monkeypatch, capsys):
+    """run_cli(*argv, passwords=[...], inputs=[...]) -> (exit_code, stdout, stderr)."""
+
+    def run(*argv, passwords=(), inputs=()):
+        pw, ans = iter(passwords), iter(inputs)
+        monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(pw))
+        monkeypatch.setattr("builtins.input", lambda prompt="": (print(prompt, end=""), next(ans))[1])
+        capsys.readouterr()
+        try:
+            code = cli_main(list(argv))
+        except SystemExit as e:  # argparse exits on bad arguments
+            code = e.code
+        out = capsys.readouterr()
+        return code, out.out, out.err
+
+    return run
+
+
+@pytest.fixture
+def host(client, run_cli):
+    """Creates the host with the CLI. Depends on `client`, so the database exists first."""
+    code, _, err = run_cli("create-host", HOST_EMAIL, "--first", "Hana", "--last", "Host",
+                           passwords=[HOST_PASSWORD, HOST_PASSWORD])
+    assert code == 0, err
+    return {"email": HOST_EMAIL, "password": HOST_PASSWORD}

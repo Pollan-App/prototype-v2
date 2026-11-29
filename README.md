@@ -47,7 +47,7 @@ Spec first, then tests, then code. Tests are written from the spec, through the 
 
 ## Where we left off
 
-The database and storage side of the spec is settled (see *Storage* in the spec). The rest of the spec is now settled too: every API body, the websockets, question types, results, configuration, the CLI, the Redis keys and the test plan. Next session: tests from the spec in the build order below, then code.
+The database and storage side of the spec is settled (see *Storage* in the spec). The rest of the spec is now settled too: every API body, the websockets, question types, results, configuration, the CLI, the Redis keys and the test plan. Tests for steps 1 and 2 (skeleton, accounts) are written and fail until the code exists. Next: the code for steps 1 and 2, then tests for groups.
 
 ## To do
 

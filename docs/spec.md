@@ -341,7 +341,7 @@ Close codes: 4400 bad first message, 4401 unauthorized, 4403 forbidden (wrong ro
 |---|---|
 | `start` | Starts Redis and the app in the foreground, prints the address, resumes a session left running by a crash. Ctrl+C shuts down gracefully, as `POST /server/stop` does, leaving a running session to resume |
 | `seed` | Loads the JSON in `seed/`: participants `p01@example.test` to `p30@example.test` (password `pollan-demo`), two groups of 20 and 10 of them, and a sample poll with one question of each type. Skips what already exists, so it can be run twice |
-| `reset [--yes]` | Wipes SQLite and Redis after asking "Delete all data? [y/N]" (`--yes` skips the question). Refuses while the server is running |
+| `reset [--yes]` | Wipes SQLite and Redis after asking "Delete all data? [y/N]" (`--yes` skips the question; any answer but `y` or `yes` does nothing). It leaves an empty database with the schema in place. Refuses while the server is running |
 | `create-host EMAIL --first FIRST --last LAST` | Asks for the password twice, hidden, and creates the host. Refuses if a host already exists |
 | `simulate [--participants N]` | Signs in as N seeded participants (default 20) through the real HTTP API and websockets, answers each question with a random valid submission after 0.5 to 5 seconds, and exits when the session ends. Refuses if no session is running |
 | `end-session` | Ends the running session and keeps the server up (calls the server). Prints "no session running" and succeeds if there is none |
@@ -382,7 +382,7 @@ src/
   cli.py               start, seed, reset, create-host, simulate, end-session, end-server
 tests/
   conftest.py          app with a temporary database and fake Redis
-  api/ logic/          written from the spec
+  api/ logic/ cli/     written from the spec
 ```
 
 **Dependencies run one way.** `api` calls `logic`, and `logic` calls `storage`. Inside `logic`, the order is `accounts`, then `polls`, then `sessions`, then `results`, and a module may import only from the ones before it. `questions/` is imported by `polls`, `sessions` and `results`, and imports nothing from `logic`.
@@ -391,12 +391,25 @@ tests/
 
 ## Tests
 
-Python 3.11 or newer (Raspberry Pi OS Bookworm ships 3.11). `requirements.txt` holds what runs the server, `requirements-dev.txt` adds `pytest`, `httpx` and `fakeredis`; both pin minimum versions only.
+Python 3.11 or newer (Raspberry Pi OS Bookworm ships 3.11). `requirements.txt` holds what runs the server, `requirements-dev.txt` adds `pytest`, `httpx2` (which Starlette's test client needs) and `fakeredis`; both pin minimum versions only.
 
 - **Tooling.** pytest, FastAPI's `TestClient` (it drives the websockets too), `fakeredis`, and a fresh SQLite file per test in `tmp_path`.
 - **`tests/api/`.** For every row of every endpoint table: one success case, and one case per listed error.
+- **`tests/cli/`.** Each command's arguments, output and exit codes.
 - **`tests/logic/`.** Rules 1 to 10; each question type's limits at their boundaries; submission validation and tallies; the order of the close and end steps; resuming after a crash; Redis failures, using a fake Redis that raises.
 - **Real Redis.** One opt-in test marked `redis`, outside the default run.
+
+**Seams the tests use.** These are the only internal names the tests rely on; everything else is reached through HTTP, the websockets and the CLI.
+
+- `src.config.load_config(path) -> Config`. `Config` has one attribute per key, with `participation.mode` and `participation.min_fraction` as `config.participation.mode` and `config.participation.min_fraction`. A missing file gives the defaults. A bad value or an unknown key raises `src.errors.ConfigError`, whose message names the key.
+- `src.api.app.create_app(config, data_dir, redis) -> FastAPI`. `data_dir` holds `pollan.db`. `redis` is an asyncio Redis client (`fakeredis.FakeAsyncRedis` in tests). The app's startup is the part of `start` that touches the database: it creates the schema in a new file, refuses a file whose `user_version` differs by raising `src.errors.SchemaVersionError` (whose message says to run `reset`), and deletes expired tokens.
+- `src.storage.sqlite.connect(path) -> sqlite3.Connection`, with the settings from *Storage*.
+- `src.cli.main(argv) -> int`, the exit code. The data folder is `POLLAN_DATA_DIR`, or `data/` when that is unset. Passwords are read with `getpass.getpass`, and confirmations with `input`.
+- A token's stored hash is the hex SHA-256 of the token string.
+
+## Pages
+
+`GET /` serves the participant page, `GET /host` the host page, and `GET /static/...` the files in `static/`. Every other unknown path gets 404 in the error format.
 
 ## Changes `static/` needs
 
