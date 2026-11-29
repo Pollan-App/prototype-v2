@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from src.api.app import create_app
 from src.cli import main as cli_main
 from src.config import load_config
-from tests.helpers import HOST_EMAIL, HOST_PASSWORD, write_config
+from tests.helpers import HOST_EMAIL, HOST_PASSWORD, bearer, login, register, write_config
 
 
 @pytest.fixture
@@ -69,3 +69,23 @@ def host(client, run_cli):
                            passwords=[HOST_PASSWORD, HOST_PASSWORD])
     assert code == 0, err
     return {"email": HOST_EMAIL, "password": HOST_PASSWORD}
+
+
+@pytest.fixture
+def host_headers(host, client):
+    """The Authorization header of the signed-in host."""
+    r = login(client, HOST_EMAIL, HOST_PASSWORD)
+    assert r.status_code == 200, r.text
+    return bearer(r.json()["token"])
+
+
+@pytest.fixture
+def make_participant(client):
+    """make_participant(email, first_name, last_name) -> the participant's Authorization header."""
+
+    def make(email, first_name="Pat", last_name="Doe"):
+        r = register(client, email=email, first_name=first_name, last_name=last_name)
+        assert r.status_code == 201, r.text
+        return bearer(r.json()["token"])
+
+    return make
