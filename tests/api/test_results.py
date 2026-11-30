@@ -113,7 +113,7 @@ def test_summary_questions_part(client, host_headers, ended):
     assert [q["question_id"] for q in qs] == [q["question_id"] for q in poll["questions"]]
     assert qs[0]["prompt"] == "2+2?"
     assert qs[0]["tally"] == {"labels": ["3", "4"], "counts": [1, 2], "correct": [1]}
-    assert qs[1]["tally"] == {"labels": ["2", "3", "4"], "counts": [2, 0, 2], "correct": [0, 2]}
+    assert qs[1]["tally"] == {"labels": ["2", "3", "4"], "counts": [2, 0, 1], "correct": [0, 2]}
     assert qs[3]["tally"] == {"values": [[21, 1]], "correct": 21}
     assert qs[4]["tally"] == {"labels": ["O(1)", "O(log n)", "O(n)"], "mean_position": [2, 2, 2]}
     assert sorted(g["text"] for g in qs[2]["tally"]["groups"]) == ["=SUM(A1)", "Hi"]

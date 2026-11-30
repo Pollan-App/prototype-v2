@@ -62,7 +62,7 @@ The keys, all under `pollan:live:`:
 |---|---|---|
 | `state` | hash | `session_id`, `question_id`, `position`, `total`, `closed` |
 | `question:public` | string | JSON sent to participants |
-| `question:correct` | string | JSON, host only |
+| `question:correct` | string | the question's `correct` value as JSON, host only |
 | `roster` | set | emails; absent with no group |
 | `responses:<question_id>` | hash | email to JSON `{submission, timestamp, fingerprint}` |
 | `unflushed` | set | `<question_id>:<email>` |
@@ -128,6 +128,8 @@ Every type is one class with the same four capabilities: `validate` (check a def
 - `order`: `{labels, mean_position}`: for each option, in original order, its average position (1 = first) across responses. The correct order is the question's own option order.
 - `frq`: `{groups: [{text, count}], latest: [{email, first_name, last_name, text, timestamp}]}`. Groups merge responses equal after trimming, lowercasing and collapsing spaces, and show the most common spelling. `latest` is newest first, at most 50.
 
+A tally with no responses (a question just opened, or never opened) keeps its usual shape with nothing counted: `mcq` and `msq` counts are all 0, a `slider`'s `values` is `[]`, an `frq`'s `groups` and `latest` are `[]`, and each `order` `mean_position` is `null`.
+
 Prompts are plain text. LaTeX and code are rendered by the frontend.
 
 **Limits.**
@@ -136,7 +138,7 @@ Prompts are plain text. LaTeX and code are rendered by the frontend.
 - Prompt: 1 to 2000 characters after trimming. Prompts and options are stored trimmed.
 - `mcq`, `msq`, `order`: 2 to 10 options, each 1 to 200 characters after trimming, no duplicates (compared after trimming, case-sensitive).
 - `correct` for `mcq` and `msq`: unique, valid option indexes. An `mcq` may have several.
-- `slider`: whole numbers, `min < max`, `max - min` at most 1000, and `correct` (optional) within the range.
+- `slider`: whole numbers, `min < max`, `max - min` at most 1000, and `correct` (optional) within the range. When `min < max` fails, or the range is too wide, the error is on `max`.
 - Whole numbers and indexes are JSON integers: `1.5`, `"1"` and `true` are refused.
 - An omitted `correct` is returned as `[]` for `mcq` and `msq` and as `null` for `slider`. `order` and `frq` have no `correct` field.
 - `frq`: responses of at most 512 characters.
@@ -297,7 +299,7 @@ Authenticated calls send `Authorization: Bearer <token>`. Request and response b
 
 ## Websockets
 
-Both sockets take `{"type": "auth", "token": ...}` as the first message (a participant adds `"fingerprint"`, a non-empty string; without it the socket closes with 4400), within a timeout. Tokens stay out of URLs.
+Both sockets take `{"type": "auth", "token": ...}` as the first message (a participant adds `"fingerprint"`, a non-empty string; without it the socket closes with 4400), within a timeout. A first message that is not JSON, is not of type `auth`, or has no `token` also closes with 4400; a token that is unknown or expired closes with 4401. Tokens stay out of URLs.
 
 | Socket | Server to client | Client to server |
 |---|---|---|
@@ -331,7 +333,7 @@ A participant not on the roster is closed with 4403 when connecting.
 
   With a group, `people` is the roster. With no group, it is everyone who has connected or responded in this session; it is live only and never stored, so attendance still counts responses alone. `roster_size` is `null` with no group.
 - `fingerprint_alert`: `{email, also_seen_as: [emails], blocked}`. In `shared_devices`, each `emails` list is sorted.
-- `session_ended`.
+- `session_ended`: then the socket closes with 4410.
 
 Showing or hiding the correct answer is done in the host's page only; the server is not involved.
 
@@ -343,8 +345,8 @@ Close codes: 4400 bad first message, 4401 unauthorized, 4403 forbidden (wrong ro
 |---|---|
 | `start` | Checks, in this order and before launching anything, the configuration, the database version and that `redis_port` is free, and exits 1 naming the problem. Then starts Redis and the app in the foreground, prints the address (and that it runs on the defaults when `config.toml` is missing), and resumes a session left running by a crash. Ctrl+C shuts down gracefully, as `POST /server/stop` does, leaving a running session to resume |
 | `seed` | Loads the JSON in `seed/`: participants `p01@example.test` to `p30@example.test` (password `pollan-demo`), two groups of 20 and 10 of them, and a sample poll with one question of each type. Skips what already exists, so it can be run twice |
-| `reset [--yes]` | Wipes SQLite and Redis after asking "Delete all data? [y/N]" (`--yes` skips the question; any answer but `y` or `yes` does nothing). It leaves an empty database with the schema in place and empties `data/redis/`. Refuses while the server is running |
-| `create-host EMAIL --first FIRST --last LAST` | Asks for the password twice, hidden, and creates the host. Refuses if a host already exists |
+| `reset [--yes]` | Wipes SQLite and Redis after asking "Delete all data? [y/N]" (`--yes` skips the question; any answer but `y` or `yes` does nothing and exits 0). It leaves an empty database with the schema in place and empties `data/redis/`. Refuses while the server is running |
+| `create-host EMAIL --first FIRST --last LAST` | Asks for the password twice, hidden, and creates the host. The email and password follow the same rules as registration, and an email already registered is refused. Refuses if a host already exists |
 | `simulate [--participants N]` | Signs in as N seeded participants (default 20, at most 30: `p01` to `pN`) through the real HTTP API and websockets, answers each question with a random valid submission after 0.5 to 5 seconds, and exits when the session ends. Refuses if no session is running |
 | `end-session` | Ends the running session and keeps the server up (calls the server). Prints "no session running" and succeeds if there is none |
 | `end-server` | Stops the server and Redis (calls the server) |

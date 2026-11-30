@@ -65,8 +65,13 @@ def test_the_background_flush_runs_every_interval(make_client, host, make_partic
     with join(c, pat) as ws:
         receive(ws, "question")
         answer(ws, qid(poll, 1), 1)
+        
+    def flushed():
+        return (len(responses(data_dir, session["session_id"])) == 1
+                and c.redis.scard("pollan:live:unflushed") == 0)
+    
     deadline = time.monotonic() + 5
-    while not responses(data_dir, session["session_id"]) and time.monotonic() < deadline:
+    while not flushed() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert len(responses(data_dir, session["session_id"])) == 1
     assert c.redis.scard("pollan:live:unflushed") == 0
