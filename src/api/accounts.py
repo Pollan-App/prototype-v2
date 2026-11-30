@@ -1,4 +1,4 @@
-"""/auth/*, and the guards every router uses."""
+"""/auth/*, /groups, /participants, and the guards every router uses."""
 
 from contextlib import closing
 from dataclasses import asdict
@@ -82,3 +82,44 @@ def logout(request: Request):
 @router.get("/auth/me")
 def me(account: Account = Depends(signed_in)):
     return asdict(account)
+
+
+# ---- /groups and /participants ----
+
+@router.get("/groups", dependencies=[Depends(host_only)])
+async def list_groups(request: Request):
+    return await in_db(request, accounts.list_groups)
+
+
+@router.post("/groups", status_code=201, dependencies=[Depends(host_only)])
+async def create_group(request: Request):
+    body = await read_json(request)
+    return await in_db(request, accounts.create_group, body)
+
+
+@router.get("/groups/{group_id}", dependencies=[Depends(host_only)])
+async def get_group(request: Request, group_id: int):
+    return await in_db(request, accounts.get_group, group_id)
+
+
+@router.patch("/groups/{group_id}", dependencies=[Depends(host_only)])
+async def rename_group(request: Request, group_id: int):
+    body = await read_json(request)
+    return await in_db(request, accounts.rename_group, group_id, body)
+
+
+@router.put("/groups/{group_id}/members", dependencies=[Depends(host_only)])
+async def set_members(request: Request, group_id: int):
+    body = await read_json(request)
+    return await in_db(request, accounts.set_members, group_id, body)
+
+
+@router.delete("/groups/{group_id}", status_code=204, dependencies=[Depends(host_only)])
+async def delete_group(request: Request, group_id: int):
+    await in_db(request, accounts.delete_group, group_id)
+    return Response(status_code=204)
+
+
+@router.get("/participants", dependencies=[Depends(host_only)])
+async def list_participants(request: Request):
+    return await in_db(request, accounts.list_participants)

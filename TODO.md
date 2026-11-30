@@ -4,7 +4,7 @@ Phases from [docs/implementation-plan.md](docs/implementation-plan.md). Tick a b
 
 - [x] 1. Skeleton: config, errors, SQLite, app, pages (`test_config.py`, `test_database.py`, `test_pages_and_info.py`)
 - [x] 2. Accounts, tokens, guards, `create-host`, `reset`, `/server/stop` (`test_auth.py`, `test_accounts_cli.py`)
-- [ ] 3. Groups and participants (`test_groups.py`)
+- [x] 3. Groups and participants (`test_groups.py`)
 - [ ] 4. Polls and the five question types (`test_polls.py`, `test_question_definitions.py`)
 - [ ] 5a. Sessions over HTTP, Redis live state, flush, resume (`test_sessions.py`, part of `test_live_storage.py`)
 - [ ] 5b. Websockets, answers, device check, host live view (`test_live_*.py`, `test_server_stop.py`)
