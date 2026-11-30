@@ -244,7 +244,7 @@ Authenticated calls send `Authorization: Bearer <token>`. Request and response b
 
 - A poll is edited whole: there are no endpoints for single questions. Positions follow the order of the `questions` array, and question ids are issued anew on every `PUT`, which is safe because only unused polls can be replaced.
 - `PATCH` renames, and works on used polls too: the title is a label, and summaries refer to polls by id.
-- A duplicate without a title is called "<title> (copy)", then "<title> (copy 2)", and so on.
+- A duplicate without a title is called "\<title\> (copy)", then "\<title\> (copy 2)", and so on.
 
 **Sessions**
 
