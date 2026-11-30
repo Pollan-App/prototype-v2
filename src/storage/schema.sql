@@ -1,5 +1,8 @@
 -- The database schema. Opened with PRAGMA foreign_keys = ON and journal_mode = WAL.
--- Timestamps are ISO 8601 UTC text. Version it with PRAGMA user_version (see db.py).
+-- Timestamps are ISO 8601 UTC text. The version below must match SCHEMA_VERSION in sqlite.py; there are no
+-- migrations, so a database with another version is refused.
+
+PRAGMA user_version = 1;
 
 CREATE TABLE accounts (
     email         TEXT PRIMARY KEY,                 -- lowercase
