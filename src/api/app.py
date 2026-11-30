@@ -1,9 +1,11 @@
-"""Builds the app: error format, startup and shutdown, the pages, static files, /info and /server/stop."""
+"""Builds the app: error format, startup and shutdown, the event hub, the pages, static files, /info and
+/server/stop."""
 
 import asyncio
+import json
 import logging
 import socket
-from contextlib import asynccontextmanager, closing, suppress
+from contextlib import asynccontextmanager, closing, contextmanager, suppress
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
@@ -12,16 +14,64 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
+from starlette.requests import HTTPConnection
 
 from src.errors import BadRequest, PollanError
 from src.logic.accounts import delete_expired_tokens
 from src.logic.sessions import resume_on_startup
+from src.storage import keys
 from src.storage.flush import flush_loop, flush_running
 from src.storage.sqlite import connect, init_db
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
 
+RESUBSCRIBE_SECONDS = 0.5
+
 logger = logging.getLogger(__name__)
+
+
+class EventHub:
+    """The app's one subscription to the live events, fanned out to a queue per websocket.
+
+    Each time the subscription is (re)made, every queue gets `{"type": "resync"}`, since events may
+    have been missed.
+    """
+
+    def __init__(self, redis):
+        self.redis = redis
+        self.subscribed = asyncio.Event()
+        self._queues = {}  # queue -> the event types it wants, or None for all
+
+    @contextmanager
+    def listen(self, types=None):
+        """A queue that receives the events of these types from now on."""
+        queue = asyncio.Queue()
+        self._queues[queue] = types
+        try:
+            yield queue
+        finally:
+            del self._queues[queue]
+
+    def _send(self, event):
+        for queue, types in self._queues.items():
+            if types is None or event["type"] in types:
+                queue.put_nowait(event)
+
+    async def run(self):
+        """Reads events until cancelled. While Redis is down it keeps trying, and sockets stay open."""
+        while True:
+            try:
+                async with self.redis.pubsub() as pubsub:
+                    await pubsub.subscribe(keys.EVENTS)
+                    async for message in pubsub.listen():
+                        if message["type"] == "subscribe":
+                            self.subscribed.set()
+                            self._send({"type": "resync"})
+                        elif message["type"] == "message":
+                            self._send(json.loads(message["data"]))
+            except Exception:
+                logger.warning("the event subscription failed; subscribing again", exc_info=True)
+            await asyncio.sleep(RESUBSCRIBE_SECONDS)
 
 
 def create_app(config, data_dir, redis):
@@ -29,7 +79,7 @@ def create_app(config, data_dir, redis):
 
     Whoever runs the app sets `app.state.request_stop`, which /server/stop calls.
     """
-    from src.api import accounts, polls, sessions  # here, because the routers import from this module
+    from src.api import accounts, polls, sessions, sockets  # here, because the routers import from this module
 
     @asynccontextmanager
     async def lifespan(app):
@@ -38,14 +88,21 @@ def create_app(config, data_dir, redis):
             delete_expired_tokens(conn)
         app.state.flush_lock = asyncio.Lock()
         await resume_on_startup(app.state.db_path, app.state.redis)
+        app.state.connected = 0  # participant sockets open right now
+        app.state.hub = EventHub(app.state.redis)
+        listener = asyncio.create_task(app.state.hub.run())
+        with suppress(TimeoutError):  # so no event is published before anyone listens
+            await asyncio.wait_for(app.state.hub.subscribed.wait(), 2)
         flusher = asyncio.create_task(flush_loop(app))
         try:
             yield
         finally:
             async with app.state.flush_lock:  # so a flush in progress finishes first
                 flusher.cancel()
-            with suppress(asyncio.CancelledError):
-                await flusher
+            listener.cancel()
+            for task in (flusher, listener):
+                with suppress(asyncio.CancelledError):
+                    await task
             await _final_flush(app)
 
     # no generated docs and no slash redirects: every unknown path is a 404 in the error format
@@ -78,6 +135,7 @@ def create_app(config, data_dir, redis):
     app.include_router(accounts.router)
     app.include_router(polls.router)
     app.include_router(sessions.router)
+    app.include_router(sockets.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
 
@@ -101,7 +159,7 @@ async def read_json(request: Request) -> dict:
     return body
 
 
-async def in_db(request: Request, function, *args):
+async def in_db(request: HTTPConnection, function, *args):
     """`function(conn, *args)` on a new connection, in a worker thread so the event loop is never blocked."""
 
     def call():

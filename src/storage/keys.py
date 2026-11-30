@@ -17,6 +17,9 @@ def responses(question_id):
     return f"{PREFIX}responses:{question_id}"
 
 
+RESPONSES_PATTERN = responses("*")
+
+
 def text(value):
     """A value read from Redis as a string, whether or not the client decodes replies."""
     return value.decode() if isinstance(value, bytes) else value

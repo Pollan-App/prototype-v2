@@ -1,8 +1,10 @@
-"""Sessions: start, next, end and resume (spec: *Rules* 1, 2 and 4, *Sessions*, *Starting up*,
-*Ending a session*, *When Redis fails*).
+"""Sessions: start, next, end and resume, answers, the device check and what the sockets show
+(spec: *Rules* 1 to 4, 7 and 10, *Sessions*, *Websockets*, *Starting up*, *Ending a session*,
+*When Redis fails*).
 
 SQLite is the record of a session; Redis holds the live state of the running one. Whatever changes a
 session holds the flush lock throughout, so the changes happen one at a time and never beside a flush.
+Answers do not take the lock: they are written in a transaction that fails if the live state changes.
 """
 
 import asyncio
@@ -10,13 +12,13 @@ import json
 import logging
 from contextlib import closing, contextmanager
 
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, WatchError
 
 from src.errors import BadRequest, Conflict, NotFound, Unavailable
 from src.logic import accounts, polls
 from src.logic.accounts import now_iso
 from src.logic.questions import REGISTRY
-from src.logic.questions.base import is_int
+from src.logic.questions.base import SubmissionError, is_int, is_text
 from src.storage import keys
 from src.storage.flush import flush
 from src.storage.sqlite import connect
@@ -52,6 +54,12 @@ def current_for(conn, account):
         (row["session_id"], account.email)).fetchone() is not None)
     return {"session": {"session_id": row["session_id"], "title": row["title"],
                         "group_name": row["group_name"], "allowed": allowed}}
+
+
+def is_running(conn, session_id):
+    return conn.execute(
+        "SELECT 1 FROM sessions WHERE session_id = ? AND status = 'running'",
+        (session_id,)).fetchone() is not None
 
 
 def _running(conn):
@@ -328,3 +336,204 @@ async def resume_on_startup(db_path, redis):
         await keys.delete_all(redis)
         if source is not None:
             await load_live(redis, *source)
+
+
+# ---- the participant's side ----
+
+_ERRORS = {
+    "unauthorized": "your sign-in has expired; sign in again",
+    "question_closed": "this question is closed",
+    "device_blocked": "someone else has already answered from this device",
+    "unavailable": "your answer could not be saved; try again",
+}
+
+
+def error_msg(code, detail=None):
+    return {"type": "error", "code": code, "detail": detail or _ERRORS[code]}
+
+
+def is_fingerprint(value):
+    return is_text(value) and value != ""
+
+
+async def publish(redis, event_type):
+    """Wakes the websockets. If Redis is down the event is lost, and the next one catches up."""
+    try:
+        await redis.publish(keys.EVENTS, json.dumps({"type": event_type}))
+    except RedisError as error:
+        logger.warning("Redis failed: %s", error)
+
+
+async def announce_connect(redis, email):
+    """Records that a participant is here (for the host's list with no group) and tells the host."""
+    try:
+        await redis.sadd(keys.SEEN, email)
+    except RedisError as error:
+        logger.warning("Redis failed: %s", error)
+    await publish(redis, "connect")
+
+
+async def participant_question_msg(redis, session, email):
+    """The `question` message with this participant's stored submission.
+
+    `session` is as `current_for` returns it. None if Redis no longer holds that session.
+    """
+    with _redis_errors():
+        async with redis.pipeline() as pipe:  # both from the same moment
+            pipe.hget(keys.STATE, "session_id")
+            pipe.get(keys.QUESTION_PUBLIC)
+            held, public = await pipe.execute()
+        if keys.text(held) != str(session["session_id"]):
+            return None
+        question = json.loads(public)
+        stored = await redis.hget(keys.responses(question["question_id"]), email)
+    return {"type": "question",
+            "session": {key: session[key] for key in ("session_id", "title", "group_name")},
+            "question": question,
+            "saved": None if stored is None else json.loads(stored)["submission"]}
+
+
+def _answer_source(conn, token, question_id):
+    """(the account signed in with `token`, the type and data of the question), each None if unknown."""
+    account = accounts.account_for_token(conn, token)
+    question = None
+    if is_int(question_id) and 0 < question_id < 2**63:
+        question = conn.execute(
+            "SELECT type, data FROM questions WHERE question_id = ?", (question_id,)).fetchone()
+    return account, question
+
+
+async def answer(db_path, redis, config, session_id, token, fingerprint, msg):
+    """Handles one `answer` from a participant who was let into `session_id`.
+
+    `fingerprint` is the one the socket connected with, used if the answer carries none.
+    Returns the `answer_ack` or `error` message to send back.
+    """
+    question_id = msg.get("question_id")
+    account, question = await _in_db(db_path, _answer_source, token, question_id)
+    if account is None or account.role != "participant":
+        return error_msg("unauthorized")
+    if is_fingerprint(msg.get("fingerprint")):
+        fingerprint = msg["fingerprint"]
+    try:
+        with _redis_errors():
+            async with redis.pipeline() as pipe:
+                while True:
+                    try:
+                        return await _store_answer(
+                            redis, pipe, config, session_id, account.email, question_id, question,
+                            msg.get("submission"), fingerprint)
+                    except WatchError:
+                        continue  # the live state changed meanwhile: check everything again
+    except Unavailable:
+        return error_msg("unavailable")
+
+
+async def _store_answer(redis, pipe, config, session_id, email, question_id, question, submission, fingerprint):
+    """The checks after sign-in, in order, then the write.
+
+    The state is watched, so nothing is written if the question was closed after it was checked.
+    """
+    await pipe.watch(keys.STATE)
+    held, open_id, closed = [
+        keys.text(value) for value in await pipe.hmget(keys.STATE, "session_id", "question_id", "closed")]
+    if question is None or held != str(session_id) or open_id != str(question_id) or closed == "1":
+        return error_msg("question_closed")
+    try:
+        stored = REGISTRY[question["type"]].validate_submission(json.loads(question["data"]), submission)
+    except SubmissionError as error:
+        return error_msg("invalid_submission", error.reason)
+
+    await pipe.hsetnx(keys.DEVICES, fingerprint, email)  # the first to answer from a device owns it
+    owner = keys.text(await pipe.hget(keys.DEVICES, fingerprint))
+    alert = None
+    if owner != email:
+        others = {owner} | {
+            other for hashed in (await _all_responses(redis)).values()
+            for other, response in hashed.items() if response["fingerprint"] == fingerprint}
+        alert = {"email": email, "also_seen_as": sorted(others - {email}),
+                 "blocked": config.fingerprint_policy == "block"}
+
+    pipe.multi()
+    if alert is not None:
+        pipe.rpush(keys.ALERTS, json.dumps(alert))
+        pipe.publish(keys.EVENTS, json.dumps({"type": "fingerprint_alert", **alert}))
+    if alert is not None and alert["blocked"]:
+        await pipe.execute()
+        return error_msg("device_blocked")
+    timestamp = now_iso()
+    pipe.hset(keys.responses(question_id), email, json.dumps(
+        {"submission": stored, "timestamp": timestamp, "fingerprint": fingerprint}))
+    pipe.sadd(keys.UNFLUSHED, f"{question_id}:{email}")
+    pipe.sadd(keys.SEEN, email)
+    pipe.publish(keys.EVENTS, json.dumps({"type": "response"}))
+    await pipe.execute()
+    return {"type": "answer_ack", "question_id": question_id, "submission": stored, "timestamp": timestamp}
+
+
+# ---- the host's side ----
+
+async def _all_responses(redis):
+    """{question_id: {email: response}} for every response Redis holds."""
+    found = [keys.text(key) async for key in redis.scan_iter(match=keys.RESPONSES_PATTERN)]
+    async with redis.pipeline() as pipe:
+        for key in found:
+            pipe.hgetall(key)
+        hashes = await pipe.execute()
+    return {int(key.rpartition(":")[2]): {keys.text(email): json.loads(value) for email, value in held.items()}
+            for key, held in zip(found, hashes)}
+
+
+def _shared_devices(responses):
+    """The devices that two or more participants' stored responses came from."""
+    users = {}
+    for hashed in responses.values():
+        for email, response in hashed.items():
+            users.setdefault(response["fingerprint"], set()).add(email)
+    return [{"emails": emails} for emails in sorted(sorted(who) for who in users.values() if len(who) > 1)]
+
+
+def _results_source(conn, session_id, seen):
+    """(the session, its questions, the accounts by email, the emails to list), all from SQLite."""
+    session = get_listing(conn, session_id)
+    questions = polls.get(conn, session["poll_id"])["questions"]
+    people = {row["email"]: dict(row) for row in conn.execute(
+        "SELECT email, first_name, last_name FROM accounts WHERE role = 'participant'")}
+    roster = _roster(conn, session)
+    return session, questions, people, seen if roster is None else roster
+
+
+async def host_results_msg(db_path, redis, session_id, connected):
+    """The `results` message, recomputed from the raw responses.
+
+    None if Redis no longer holds that session.
+    """
+    with _redis_errors():
+        async with redis.pipeline() as pipe:
+            pipe.hmget(keys.STATE, "session_id", "question_id")
+            pipe.smembers(keys.SEEN)
+            (held, open_id), seen = await pipe.execute()
+        if keys.text(held) != str(session_id):
+            return None
+        responses = await _all_responses(redis)
+    session, questions, people, listed = await _in_db(
+        db_path, _results_source, session_id, [keys.text(email) for email in seen])
+    question = next(q for q in questions if q["question_id"] == int(open_id))
+    answers = responses.get(question["question_id"], {})
+    data = {key: value for key, value in question.items()
+            if key not in ("question_id", "position", "type", "prompt")}
+    tallied = [
+        {**people[email], "submission": response["submission"], "timestamp": response["timestamp"]}
+        for email, response in answers.items()]
+    return {
+        "type": "results",
+        "session": {key: session[key] for key in ("session_id", "title", "group_name")},
+        "question": {**question, "total": len(questions)},
+        "connected": connected,
+        "people": accounts.sort_people(
+            [{**people[email], "answered": email in answers} for email in sorted(listed)]),
+        "responded": len(answers),
+        "roster_size": session["roster_size"],
+        "shared_devices": _shared_devices(responses),
+        "tally": REGISTRY[question["type"]].tally(data, tallied),
+    }

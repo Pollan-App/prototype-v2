@@ -7,7 +7,7 @@ Phases from [docs/implementation-plan.md](docs/implementation-plan.md). Tick a b
 - [x] 3. Groups and participants (`test_groups.py`)
 - [x] 4. Polls and the five question types (`test_polls.py`, `test_question_definitions.py`)
 - [x] 5a. Sessions over HTTP, Redis live state, flush, resume (`test_sessions.py`, part of `test_live_storage.py`)
-- [ ] 5b. Websockets, answers, device check, host live view (`test_live_*.py`, `test_server_stop.py`)
+- [x] 5b. Websockets, answers, device check, host live view (`test_live_*.py`, `test_server_stop.py`)
 - [ ] 6. Results and CSVs (`test_results.py`)
 - [ ] 7. The rest of the CLI, seed data, real Redis (`tests/cli/`, `pytest -m redis`)
 - [ ] 8. `static/` changes (manual walkthrough)
