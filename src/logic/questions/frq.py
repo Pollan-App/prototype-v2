@@ -1,11 +1,13 @@
 """Free response: the participant writes text. It is never scored."""
 
+import random
 from collections import Counter
 
 from src.logic.questions.base import QuestionType, SubmissionError, is_text
 
 MAX_RESPONSE_LENGTH = 512
 LATEST_SHOWN = 50
+DEMO_ANSWERS = ("recursion", "pointers", "Big O notation", "debugging", "SQL joins", "not sure yet")
 
 
 class Frq(QuestionType):
@@ -38,3 +40,6 @@ class Frq(QuestionType):
 
     def readable(self, data, submission):
         return submission
+
+    def random_submission(self, public):
+        return random.choice(DEMO_ANSWERS)

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 
+from src.config import Config
 from src.errors import BadRequest, Conflict, NotFound, Unauthorized
 
 MAX_PASSWORD_LENGTH = 128
@@ -147,6 +148,27 @@ def create_host(conn, config, email, first_name, last_name, password):
     if not created:
         raise Conflict("a host already exists")
     return account
+
+
+def add_demo_participant(conn, email, first_name, last_name, password):
+    """Creates a participant for `seed`, unless the email is taken. Returns whether it was created.
+
+    The configured domain and password length restrict who may register, so they do not apply here.
+    """
+    if conn.execute("SELECT 1 FROM accounts WHERE email = ?", (normalize_email(email),)).fetchone():
+        return False
+    account, password = _new_account(Config(), email, password, first_name, last_name, "participant")
+    with conn:
+        return bool(conn.execute(
+            "INSERT OR IGNORE INTO accounts (email, password_hash, first_name, last_name, role) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (account.email, _hasher.hash(password), account.first_name, account.last_name, account.role)).rowcount)
+
+
+def host_email(conn):
+    """The host's email, or None if there is no host yet."""
+    row = conn.execute("SELECT email FROM accounts WHERE role = 'host'").fetchone()
+    return row["email"] if row else None
 
 
 def login(conn, config, body):

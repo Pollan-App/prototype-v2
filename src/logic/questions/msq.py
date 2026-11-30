@@ -1,5 +1,7 @@
 """Multiple select: the participant ticks one or more options."""
 
+import random
+
 from src.logic.questions.base import SubmissionError, are_indexes
 from src.logic.questions.mcq import Choice
 
@@ -15,3 +17,7 @@ class Msq(Choice):
 
     def chosen(self, submission):
         return submission
+
+    def random_submission(self, public):
+        count = len(public["options"])
+        return sorted(random.sample(range(count), random.randint(1, count)))

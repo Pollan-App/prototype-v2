@@ -1,0 +1,18 @@
+[
+  {
+    "name": "Demo group A",
+    "members": [
+      "p01@example.test", "p02@example.test", "p03@example.test", "p04@example.test", "p05@example.test",
+      "p06@example.test", "p07@example.test", "p08@example.test", "p09@example.test", "p10@example.test",
+      "p11@example.test", "p12@example.test", "p13@example.test", "p14@example.test", "p15@example.test",
+      "p16@example.test", "p17@example.test", "p18@example.test", "p19@example.test", "p20@example.test"
+    ]
+  },
+  {
+    "name": "Demo group B",
+    "members": [
+      "p21@example.test", "p22@example.test", "p23@example.test", "p24@example.test", "p25@example.test",
+      "p26@example.test", "p27@example.test", "p28@example.test", "p29@example.test", "p30@example.test"
+    ]
+  }
+]

@@ -43,3 +43,7 @@ class Order(QuestionType):
 
     def readable(self, data, submission):
         return " > ".join(data["options"][i] for i in submission)
+
+    def random_submission(self, public):
+        indexes = [option["index"] for option in public["options"]]
+        return random.sample(indexes, len(indexes))

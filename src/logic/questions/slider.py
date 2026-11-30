@@ -1,5 +1,6 @@
 """Slider: the participant picks a whole number in a range."""
 
+import random
 from collections import Counter
 
 from src.logic.questions.base import DefinitionError, QuestionType, SubmissionError, is_int
@@ -41,3 +42,6 @@ class Slider(QuestionType):
 
     def readable(self, data, submission):
         return str(submission)
+
+    def random_submission(self, public):
+        return random.randint(public["min"], public["max"])

@@ -9,7 +9,7 @@ Phases from [docs/implementation-plan.md](docs/implementation-plan.md). Tick a b
 - [x] 5a. Sessions over HTTP, Redis live state, flush, resume (`test_sessions.py`, part of `test_live_storage.py`)
 - [x] 5b. Websockets, answers, device check, host live view (`test_live_*.py`, `test_server_stop.py`)
 - [x] 6. Results and CSVs (`test_results.py`)
-- [ ] 7. The rest of the CLI, seed data, real Redis (`tests/cli/`, `pytest -m redis`)
+- [x] 7. The rest of the CLI, seed data, real Redis (`tests/cli/`, `pytest -m redis`)
 - [ ] 8. `static/` changes (manual walkthrough)
 
 Deferred work is listed in the spec under *Later, not now*.

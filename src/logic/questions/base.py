@@ -88,6 +88,7 @@ class QuestionType:
     grade(data, submission)           whether a stored submission is correct
     tally(data, responses)            responses are {email, first_name, last_name, submission, timestamp}
     readable(data, submission)        a stored submission as text, for the CSV
+    random_submission(public)         a valid submission made from the public view, for `simulate`
     """
 
     fields = ()  # the keys a definition may have besides type and prompt

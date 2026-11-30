@@ -125,7 +125,7 @@ def create_app(config, data_dir, redis):
 
     @app.get("/info")
     def info():
-        return {"participant_url": config.public_url or _lan_url(config.port)}
+        return {"participant_url": participant_url(config)}
 
     @app.post("/server/stop", status_code=202, dependencies=[Depends(accounts.host_or_loopback)])
     def stop(background: BackgroundTasks):
@@ -192,6 +192,11 @@ async def _validation_error(request, exc):
 async def _http_error(request, exc):
     """Unknown paths (404), wrong methods (405) and any other error raised by the framework."""
     return _error(exc.status_code, str(exc.detail), headers=exc.headers)
+
+
+def participant_url(config):
+    """The address participants open: `public_url`, else one on the LAN, else None."""
+    return config.public_url or _lan_url(config.port)
 
 
 def _lan_url(port):

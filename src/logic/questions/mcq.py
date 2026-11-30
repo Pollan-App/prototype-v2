@@ -1,5 +1,7 @@
 """Multiple choice: the participant picks one option. Several options may be correct."""
 
+import random
+
 from src.logic.questions.base import (
     DefinitionError, QuestionType, SubmissionError, are_indexes, check_options, is_index)
 
@@ -45,3 +47,6 @@ class Mcq(Choice):
 
     def chosen(self, submission):
         return [submission]
+
+    def random_submission(self, public):
+        return random.randrange(len(public["options"]))
