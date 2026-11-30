@@ -1,7 +1,9 @@
-"""Builds the app: error format, startup, the pages, static files, /info and /server/stop."""
+"""Builds the app: error format, startup and shutdown, the pages, static files, /info and /server/stop."""
 
+import asyncio
+import logging
 import socket
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, suppress
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Request
@@ -13,9 +15,13 @@ from starlette.exceptions import HTTPException
 
 from src.errors import BadRequest, PollanError
 from src.logic.accounts import delete_expired_tokens
+from src.logic.sessions import resume_on_startup
+from src.storage.flush import flush_loop, flush_running
 from src.storage.sqlite import connect, init_db
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(config, data_dir, redis):
@@ -23,14 +29,24 @@ def create_app(config, data_dir, redis):
 
     Whoever runs the app sets `app.state.request_stop`, which /server/stop calls.
     """
-    from src.api import accounts, polls  # here, because the routers import from this module
+    from src.api import accounts, polls, sessions  # here, because the routers import from this module
 
     @asynccontextmanager
     async def lifespan(app):
         init_db(app.state.db_path)
         with closing(connect(app.state.db_path)) as conn:
             delete_expired_tokens(conn)
-        yield
+        app.state.flush_lock = asyncio.Lock()
+        await resume_on_startup(app.state.db_path, app.state.redis)
+        flusher = asyncio.create_task(flush_loop(app))
+        try:
+            yield
+        finally:
+            async with app.state.flush_lock:  # so a flush in progress finishes first
+                flusher.cancel()
+            with suppress(asyncio.CancelledError):
+                await flusher
+            await _final_flush(app)
 
     # no generated docs and no slash redirects: every unknown path is a 404 in the error format
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
@@ -61,8 +77,17 @@ def create_app(config, data_dir, redis):
 
     app.include_router(accounts.router)
     app.include_router(polls.router)
+    app.include_router(sessions.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
+
+
+async def _final_flush(app):
+    """Saves what Redis still holds of a running session. Shutting down goes on if that fails."""
+    try:
+        await flush_running(app.state.redis, app.state.db_path, app.state.flush_lock)
+    except Exception:
+        logger.warning("the final flush failed", exc_info=True)
 
 
 async def read_json(request: Request) -> dict:
