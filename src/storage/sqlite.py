@@ -37,3 +37,33 @@ def init_db(path):
                 "run `python -m src reset`")
     finally:
         conn.close()
+
+
+def wipe(path):
+    """Leaves an empty database with the current schema, in place: a running app may have the file open.
+
+    The rows are deleted, and ids start again at 1. A database with another schema version has its
+    tables replaced instead.
+    """
+    try:
+        init_db(path)
+        outdated = False
+    except SchemaVersionError:
+        outdated = True
+    conn = connect(path)
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")  # everything goes, so the order does not matter
+        objects = conn.execute(
+            "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
+        if outdated:
+            drops = "".join(
+                f'DROP {kind} "{name}";\n' for kind, name in objects if not name.startswith("sqlite_"))
+            schema = _SCHEMA_PATH.read_text(encoding="utf-8")
+            conn.executescript(f"BEGIN;\n{drops}{schema}\nCOMMIT;")
+        else:
+            with conn:  # one transaction
+                for kind, name in objects:
+                    if kind == "table":  # this includes sqlite_sequence
+                        conn.execute(f'DELETE FROM "{name}"')
+    finally:
+        conn.close()

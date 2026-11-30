@@ -1,27 +1,35 @@
-"""Builds the app: error format, startup, the pages, static files and /info."""
+"""Builds the app: error format, startup, the pages, static files, /info and /server/stop."""
 
 import socket
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
-from src.errors import BadRequest, NotFound, PollanError
-from src.storage.sqlite import init_db
+from src.errors import BadRequest, PollanError
+from src.logic.accounts import delete_expired_tokens
+from src.storage.sqlite import connect, init_db
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
 
 
 def create_app(config, data_dir, redis):
-    """`data_dir` holds pollan.db. `redis` is an asyncio Redis client, owned by the caller."""
+    """`data_dir` holds pollan.db. `redis` is an asyncio Redis client, owned by the caller.
+
+    Whoever runs the app sets `app.state.request_stop`, which /server/stop calls.
+    """
+    from src.api import accounts  # here, because the routers import from this module
 
     @asynccontextmanager
     async def lifespan(app):
         init_db(app.state.db_path)
+        with closing(connect(app.state.db_path)) as conn:
+            delete_expired_tokens(conn)
         yield
 
     # no generated docs and no slash redirects: every unknown path is a 404 in the error format
@@ -46,12 +54,12 @@ def create_app(config, data_dir, redis):
     def info():
         return {"participant_url": config.public_url or _lan_url(config.port)}
 
-    # placeholder until Phase 2 builds sign-in: it only reads the body, so malformed JSON is already a 400
-    @app.post("/auth/login")
-    async def login(request: Request):
-        await read_json(request)
-        raise NotFound("sign-in is not built yet")
+    @app.post("/server/stop", status_code=202, dependencies=[Depends(accounts.host_or_loopback)])
+    def stop(background: BackgroundTasks):
+        background.add_task(app.state.request_stop)  # runs once the response has been sent
+        return {"stopping": True}
 
+    app.include_router(accounts.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
 
@@ -65,6 +73,16 @@ async def read_json(request: Request) -> dict:
     if not isinstance(body, dict):
         raise BadRequest("the request body must be a JSON object")
     return body
+
+
+async def in_db(request: Request, function, *args):
+    """`function(conn, *args)` on a new connection, in a worker thread so the event loop is never blocked."""
+
+    def call():
+        with closing(connect(request.app.state.db_path)) as conn:
+            return function(conn, *args)
+
+    return await run_in_threadpool(call)
 
 
 def _error(status, message, field=None, headers=None):
