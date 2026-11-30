@@ -1,6 +1,6 @@
-"""/sessions."""
+"""/sessions, including the summary and the CSV exports."""
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 
 from src.api.accounts import host_only, host_or_loopback, signed_in
 from src.api.app import in_db, read_json
@@ -53,3 +53,30 @@ async def next_question(request: Request):
 @router.post("/sessions/current/end", dependencies=[Depends(host_or_loopback)])
 async def end_session(request: Request):
     return await sessions.end(*_live(request))
+
+
+@router.get("/sessions/{session_id}/summary", dependencies=[Depends(host_only)])
+async def summary(session_id: int, request: Request):
+    return await in_db(request, results.summary, session_id)
+
+
+async def _csv(request, build, session_id):
+    """The file that `build` (one of the CSV functions in `results`) makes, as an attachment."""
+    name, content = await in_db(request, build, session_id)
+    return Response(content, media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/sessions/{session_id}/export/results.csv", dependencies=[Depends(host_only)])
+async def export_results(session_id: int, request: Request):
+    return await _csv(request, results.results_csv, session_id)
+
+
+@router.get("/sessions/{session_id}/export/attendance.csv", dependencies=[Depends(host_only)])
+async def export_attendance(session_id: int, request: Request):
+    return await _csv(request, results.attendance_csv, session_id)
+
+
+@router.get("/sessions/{session_id}/export/scores.csv", dependencies=[Depends(host_only)])
+async def export_scores(session_id: int, request: Request):
+    return await _csv(request, results.scores_csv, session_id)
