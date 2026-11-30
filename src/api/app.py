@@ -23,7 +23,7 @@ def create_app(config, data_dir, redis):
 
     Whoever runs the app sets `app.state.request_stop`, which /server/stop calls.
     """
-    from src.api import accounts  # here, because the routers import from this module
+    from src.api import accounts, polls  # here, because the routers import from this module
 
     @asynccontextmanager
     async def lifespan(app):
@@ -60,6 +60,7 @@ def create_app(config, data_dir, redis):
         return {"stopping": True}
 
     app.include_router(accounts.router)
+    app.include_router(polls.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
 
