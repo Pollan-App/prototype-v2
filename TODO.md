@@ -12,8 +12,6 @@ Phases from [docs/implementation-plan.md](docs/implementation-plan.md). Tick a b
 - [x] 7. The rest of the CLI, seed data, real Redis (`tests/cli/`, `pytest -m redis`)
 - [x] 8. `static/` changes (manual walkthrough)
 
-Deferred work is listed in the spec under *Later, not now*.
-
 ## Speedups
 
 Measure on the Pi first (a burst of 100–200 participants), then take these roughly in order.
@@ -32,3 +30,22 @@ Need a spec decision first:
 
 - [ ] Lower argon2's memory cost for faster sign-ins (the spec makes argon2's cost the only brake on password guessing).
 - [ ] Re-check a socket's token from memory instead of SQLite on each answer (would miss logouts and `reset` until reconnect).
+
+## Later, not now
+
+Deferred features, moved out of the spec. Each one goes into `docs/spec.md` before it is built.
+
+- [ ] Guest join by name only.
+- [ ] A results screen and a "reveal answer" button for participants.
+- [ ] Editing the configuration from the web interface.
+- [ ] Dividing attendance by the questions actually opened, for sessions ended early.
+- [ ] Excel export.
+- [ ] Login rate limiting.
+- [ ] A dedicated device-fingerprint library.
+- [ ] A proper question builder in the host interface.
+- [ ] Account changes (name, email, password) and what they mean for old results.
+- [ ] Real schema migrations once there is data worth keeping.
+- [ ] A SQLite-only mode, to be tested in its own branch.
+- [ ] A clock check for the Pi, to be tested on the hardware: it has no battery-backed clock, and with no internet it restarts at the time it was switched off, so an RTC module or a warning at `start` may be needed.
+
+Network naming (DNS on the router) is handled outside this repo.

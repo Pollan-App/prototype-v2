@@ -22,7 +22,7 @@ Run `create-host` before `seed`: the sample poll is only created once a host exi
 
 | What | Where |
 |---|---|
-| Participant page | `http://192.168.0.31:8000/` (`start` also prints the LAN address) |
+| Participant page | (`start` prints the LAN address) |
 | Host page | `http://127.0.0.1:8000/host` |
 | Redis | `127.0.0.1:6391`, data in `data/redis/` |
 
@@ -63,4 +63,4 @@ Commands, architecture and coding rules are in [AGENTS.md](AGENTS.md).
 
 ## Progress
 
-All build phases in [TODO.md](TODO.md) are complete. Planned speedups are listed there too, and deferred features are in the spec under *Later, not now*.
+All build phases in [TODO.md](TODO.md) are complete. Planned speedups and deferred features (*Later, not now*) are listed there too.

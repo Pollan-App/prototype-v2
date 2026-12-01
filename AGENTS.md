@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Pollan: a LAN polling server (FastAPI + SQLite + Redis) for a Raspberry Pi. Every build phase is done (`TODO.md`); work now is fixes, the speedups in `TODO.md`, and the spec's *Later, not now*.
+Pollan: a LAN polling server (FastAPI + SQLite + Redis) for a Raspberry Pi. Every build phase is done (`TODO.md`); work now is fixes and the speedups and deferred features (*Later, not now*) in `TODO.md`.
 
 ## Sources of truth
 
@@ -49,6 +49,30 @@ The tests import exactly these names; their signatures are fixed by the spec's *
 - JSON integers are strict: `1.5`, `"1"` and `true` are not whole numbers (check `type(x) is int`).
 - Responses are stored raw and graded only when tallies, the host view or results are built. Results are computed on demand, never stored.
 - Correct answers, passwords, hashes and raw fingerprints never reach participants or any response body that the spec does not list them in.
+
+## Making changes
+
+**Order of work.** A change in behavior starts in `docs/spec.md`, with the user's agreement, then gets tests written from the spec, then code. A change that keeps behavior (refactor, speedup) needs no spec edit, but the tests must stay untouched and green.
+
+**Done means:**
+
+- `.venv/bin/pytest` and `.venv/bin/pytest -m redis` both pass, with no new skips or `-k` exclusions. For `static/`, `node --check static/*.js` passes and the affected pages work by hand.
+- New behavior has tests in `tests/api/`, `tests/logic/` or `tests/cli/`: one success case, plus one case per error the spec lists.
+- The docs match: a new config key goes in `config.py`'s rules, `data/config.example.toml` and the spec's table; a CLI or setup change goes in `README.md`; deferred work goes in `TODO.md`; a new durable trap goes under *Gotchas* below.
+
+**Reuse the canonical helper** instead of writing a near-copy:
+
+- SQLite from async code: `api.accounts.in_db` (request handlers) or `storage.sqlite.run` (the live path). From sync code: `storage.sqlite.call`.
+- Request parsing and guards: `read_json`, `signed_in`, `host_only` and `host_or_loopback` in `api/accounts.py`.
+- Questions: `polls.questions()` gives `{question_id, position, type, prompt, data}`; `polls.definition()` gives the merged host view. Type behavior goes through `REGISTRY`.
+- `now_iso()` and `sort_people()` from `logic/accounts.py`; `sessions.shared_devices()` for live and stored responses alike.
+- Redis key names come only from `storage/keys.py` and always start with `PREFIX`, so `delete_all` covers them.
+
+**Keep the event loop free and round trips few.** Async code never makes a blocking call (SQLite, files, argon2): it hands that work to a thread through the helpers above. Batch Redis calls in a pipeline, and pass `count=keys.SCAN_COUNT` to scans. Map Redis failures to `Unavailable` / `unavailable`, as `sessions._redis_errors` does.
+
+**Keep modules small and direct.** When a module nears 1000 lines, turn it into a package with the same name, so its imports don't change. Delete code that nothing calls, and add a flag, option or abstraction only when something uses it now. Each module's docstring names the spec sections it implements; comments explain why, not what.
+
+**Dependencies** are minimum versions in `requirements.txt` (server) or `requirements-dev.txt` (tests). The CLI talks HTTP with the standard library (`urllib`); `httpx2` is dev-only.
 
 ## Gotchas
 
