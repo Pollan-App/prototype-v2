@@ -2,8 +2,7 @@
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from src.api.accounts import host_only
-from src.api.app import in_db, read_json
+from src.api.accounts import host_only, in_db, read_json
 from src.logic import polls
 from src.logic.accounts import Account
 

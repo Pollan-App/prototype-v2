@@ -25,7 +25,11 @@ def text(value):
     return value.decode() if isinstance(value, bytes) else value
 
 
+# a large page, so a SCAN takes one round trip: there are only a few dozen live keys
+SCAN_COUNT = 1000
+
+
 async def delete_all(redis):
-    found = [key async for key in redis.scan_iter(match=PREFIX + "*")]
+    found = [key async for key in redis.scan_iter(match=PREFIX + "*", count=SCAN_COUNT)]
     if found:
         await redis.delete(*found)

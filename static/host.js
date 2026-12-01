@@ -133,7 +133,7 @@ function tallyView(question, tally, { reveal = true, scale } = {}) {
       reveal && tally.correct !== null ? h('p', { class: 'mute' }, `Answer: ${tally.correct}`) : '');
   }
   if (type === 'order') {
-    // the class's order, by average position; the labels come in the correct order, so that stays hidden until revealed
+    // the participants' order, by average position; the labels come in the correct order, so that stays hidden until revealed
     const rows = tally.labels.map((label, i) => [label, tally.mean_position[i]])
       .sort((a, b) => (a[1] ?? Infinity) - (b[1] ?? Infinity));
     return h('div', {},
@@ -192,14 +192,16 @@ function liveSession(sid) {
   openSid = sid; reveal = false; blocked = [];
   show(h('div', { class: 'card' }, h('p', { class: 'mute' }, 'Connecting…')));
   refreshRunning();
-  let lastView = null, lastQid = null;
+  let lastView = null, lastQid = null, frame = 0;
+  // a burst of updates is drawn once per frame, with the newest; nothing is drawn once the page has moved on
+  const draw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (openSid === sid) renderLive(lastView); }); };
   ws = auth.socket('/ws/session/current/host');
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === 'results') {
       if (m.question.question_id !== lastQid) { lastQid = m.question.question_id; reveal = false; }
-      lastView = m; renderLive(m);
-    } else if (m.type === 'fingerprint_alert' && m.blocked) { blocked.push(m); if (lastView) renderLive(lastView); }
+      lastView = m; draw();
+    } else if (m.type === 'fingerprint_alert' && m.blocked) { blocked.push(m); if (lastView) draw(); }
     else if (m.type === 'session_ended') { closeSocket(); location.hash = '#/results/' + sid; }
   };
   ws.onclose = (e) => {
@@ -508,8 +510,8 @@ function route() {
   Promise.resolve(view()).catch(e => show(h('div', { class: 'err', role: 'alert' }, e.message)));
 }
 
-function start(user) {
-  $('#who').textContent = `Host · ${fullName(user)}`;
+function start(account) {
+  $('#who').textContent = `Host · ${fullName(account)}`;
   $('#bar').hidden = false;
   $('#logout').hidden = false;
   $('#stop-server').hidden = false;
@@ -519,6 +521,6 @@ function start(user) {
 
 showAddress('Participants join at');
 (async () => {
-  const user = await auth.user();
-  if (user) start(user); else show(signInForm(auth, 'host', start));
+  const account = await auth.account();
+  if (account) start(account); else show(signInForm(auth, 'host', start));
 })();

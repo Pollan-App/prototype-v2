@@ -4,7 +4,7 @@ const fp = fingerprint();
 const LOBBY_EVERY = 2000;  // ms between "is there a session for me?" checks while waiting
 
 // what the page is showing: the session it is in, the open question and this participant's saved answer
-const S = { user: null, sid: null, group: null, msg: null, saved: null, editing: false, ended: false, input: null, blocked: false };
+const S = { account: null, sid: null, group: null, msg: null, saved: null, editing: false, ended: false, input: null, blocked: false };
 let ws = null, lobbyTimer = null;
 
 $('#logout').onclick = () => auth.logout();
@@ -17,7 +17,7 @@ function setStatus(text, cls = '') {
 }
 
 function whoLine() {
-  return h('div', { class: 'mute small' }, `Signed in as ${fullName(S.user)}`, S.group ? ` · ${S.group}` : '');
+  return h('div', { class: 'mute small' }, `Signed in as ${fullName(S.account)}`, S.group ? ` · ${S.group}` : '');
 }
 
 // ---- waiting and finished screens ----
@@ -352,8 +352,8 @@ function submit() {
 
 // ---- signing in ----
 
-function start(user) {
-  S.user = user;
+function start(account) {
+  S.account = account;
   $('#logout').hidden = false;
   lobby();
 }
@@ -363,6 +363,6 @@ function register() { show(registerForm(auth, start, signIn)); }
 
 showAddress('Network');
 (async () => {
-  const user = await auth.user();
-  if (user) start(user); else signIn();
+  const account = await auth.account();
+  if (account) start(account); else signIn();
 })();

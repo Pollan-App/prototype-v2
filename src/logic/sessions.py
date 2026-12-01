@@ -7,10 +7,9 @@ session holds the flush lock throughout, so the changes happen one at a time and
 Answers do not take the lock: they are written in a transaction that fails if the live state changes.
 """
 
-import asyncio
 import json
 import logging
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
 from redis.exceptions import RedisError, WatchError
 
@@ -19,9 +18,8 @@ from src.logic import accounts, polls
 from src.logic.accounts import now_iso
 from src.logic.questions import REGISTRY
 from src.logic.questions.base import SubmissionError, is_int, is_text
-from src.storage import keys
+from src.storage import keys, sqlite
 from src.storage.flush import flush
-from src.storage.sqlite import connect
 
 logger = logging.getLogger(__name__)
 
@@ -86,16 +84,6 @@ def _roster(conn, session):
 
 # ---- plumbing ----
 
-async def _in_db(db_path, function, *args):
-    """`function(conn, *args)` on a new connection, in a worker thread so the event loop is never blocked."""
-
-    def call():
-        with closing(connect(db_path)) as conn:
-            return function(conn, *args)
-
-    return await asyncio.to_thread(call)
-
-
 @contextmanager
 def _redis_errors():
     try:
@@ -108,11 +96,10 @@ def _redis_errors():
 # ---- the live state ----
 
 def _put_question(pipe, session_id, question, total):
-    """Queues the writes that make `question` (as `polls.get` returns it) the open one."""
-    shared = ("question_id", "position", "type", "prompt")
-    data = {key: value for key, value in question.items() if key not in shared}
-    kind = REGISTRY[question["type"]]
-    public = {**{key: question[key] for key in shared}, "total": total, **kind.public_view(data)}
+    """Queues the writes that make `question` (as `polls.questions` lists it) the open one."""
+    kind, data = REGISTRY[question["type"]], question["data"]
+    public = {**{key: question[key] for key in ("question_id", "position", "type", "prompt")},
+              "total": total, **kind.public_view(data)}
     pipe.hset(keys.STATE, mapping={
         "session_id": session_id, "question_id": question["question_id"],
         "position": question["position"], "total": total, "closed": 0})
@@ -173,21 +160,21 @@ def _check_start(body):
 
 
 def _check_can_start(conn, poll_id, group_id):
-    """The poll, once it and the group exist and no session is running."""
-    poll = polls.get(conn, poll_id)
+    """The poll's questions, once it and the group exist and no session is running."""
+    polls.find(conn, poll_id)
     if group_id is not None:
         accounts.get_group(conn, group_id)
     if _running(conn) is not None:
         raise Conflict("a session is already running")
-    return poll
+    return polls.questions(conn, poll_id)
 
 
 def _insert_session(conn, config, poll_id, group_id):
-    """The new session with its roster and open first question: (session_id, poll, roster)."""
+    """The new session with its roster and open first question: (session_id, its questions, roster)."""
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        poll = _check_can_start(conn, poll_id, group_id)  # again, now that nothing can change
-        first = poll["questions"][0]["question_id"]
+        questions = _check_can_start(conn, poll_id, group_id)  # again, now that nothing can change
+        first = questions[0]["question_id"]
         now = now_iso()
         session_id = conn.execute(
             "INSERT INTO sessions (poll_id, group_id, status, current_question_id, start_time, "
@@ -200,7 +187,7 @@ def _insert_session(conn, config, poll_id, group_id):
         conn.execute("INSERT INTO session_questions (session_id, question_id, opened_at) VALUES (?, ?, ?)",
                      (session_id, first, now))
         roster = _roster(conn, {"session_id": session_id, "group_id": group_id})
-    return session_id, poll, roster
+    return session_id, questions, roster
 
 
 def _discard_session(conn, session_id):
@@ -213,16 +200,16 @@ async def start(db_path, redis, lock, config, body):
     """Starts a session on a poll and opens its first question. Returns the session's id."""
     poll_id, group_id = _check_start(body)
     async with lock:
-        await _in_db(db_path, _check_can_start, poll_id, group_id)
+        await sqlite.run(db_path, _check_can_start, poll_id, group_id)
         with _redis_errors():
             await redis.ping()  # so that nothing is written when Redis is down
             await keys.delete_all(redis)
-        session_id, poll, roster = await _in_db(db_path, _insert_session, config, poll_id, group_id)
+        session_id, questions, roster = await sqlite.run(db_path, _insert_session, config, poll_id, group_id)
         try:
             with _redis_errors():
-                await load_live(redis, session_id, poll["questions"][0], len(poll["questions"]), roster)
+                await load_live(redis, session_id, questions[0], len(questions), roster)
         except Unavailable:
-            await _in_db(db_path, _discard_session, session_id)
+            await sqlite.run(db_path, _discard_session, session_id)
             raise
     return session_id
 
@@ -232,7 +219,7 @@ async def start(db_path, redis, lock, config, body):
 def _next_step(conn):
     """(session_id, the open question, the one after it, how many there are)."""
     session = _require_running(conn)
-    questions = polls.get(conn, session["poll_id"])["questions"]
+    questions = polls.questions(conn, session["poll_id"])
     index = [q["question_id"] for q in questions].index(session["current_question_id"])
     if index + 1 == len(questions):
         raise Conflict("this is the last question; end the session")
@@ -263,10 +250,10 @@ def _undo_advance(conn, session_id, closed_id, opened_id):
 async def next_question(db_path, redis, lock):
     """Closes the open question and opens the following one. Returns {position, total}."""
     async with lock:
-        session_id, current, following, total = await _in_db(db_path, _next_step)
+        session_id, current, following, total = await sqlite.run(db_path, _next_step)
         await _close_and_flush(redis, db_path, session_id)
         ids = (session_id, current["question_id"], following["question_id"])
-        await _in_db(db_path, _advance, *ids)
+        await sqlite.run(db_path, _advance, *ids)
         try:
             with _redis_errors():
                 async with redis.pipeline() as pipe:
@@ -275,7 +262,7 @@ async def next_question(db_path, redis, lock):
                     await pipe.execute()
         except Unavailable:
             # participants never saw the new question, so SQLite goes back to the one they have
-            await _in_db(db_path, _undo_advance, *ids)
+            await sqlite.run(db_path, _undo_advance, *ids)
             await _reopen(redis)
             raise
     return {"position": following["position"], "total": total}
@@ -295,9 +282,9 @@ def _mark_ended(conn, session_id):
 async def end(db_path, redis, lock):
     """Ends the running session. Returns {session_id}."""
     async with lock:
-        session_id = (await _in_db(db_path, _require_running))["session_id"]
+        session_id = (await sqlite.run(db_path, _require_running))["session_id"]
         await _close_and_flush(redis, db_path, session_id)
-        await _in_db(db_path, _mark_ended, session_id)
+        await sqlite.run(db_path, _mark_ended, session_id)
         try:
             await redis.publish(keys.EVENTS, json.dumps({"type": "session_ended"}))
             await keys.delete_all(redis)  # last, so an interrupted end can simply be repeated
@@ -314,7 +301,7 @@ def _rebuild_source(conn):
     session = _running(conn)
     if session is None:
         return None
-    questions = polls.get(conn, session["poll_id"])["questions"]
+    questions = polls.questions(conn, session["poll_id"])
     current = next(q for q in questions if q["question_id"] == session["current_question_id"])
     saved = conn.execute(
         "SELECT question_id, email, submission, timestamp, fingerprint FROM responses "
@@ -327,7 +314,7 @@ async def resume_on_startup(db_path, redis):
 
     Responses that were never flushed are lost with Redis, and alerts are not raised again.
     """
-    source = await _in_db(db_path, _rebuild_source)
+    source = await sqlite.run(db_path, _rebuild_source)
     with _redis_errors():
         if source is not None:
             held = await redis.hget(keys.STATE, "session_id")
@@ -410,7 +397,7 @@ async def answer(db_path, redis, config, session_id, token, fingerprint, msg):
     Returns the `answer_ack` or `error` message to send back.
     """
     question_id = msg.get("question_id")
-    account, question = await _in_db(db_path, _answer_source, token, question_id)
+    account, question = await sqlite.run(db_path, _answer_source, token, question_id)
     if account is None or account.role != "participant":
         return error_msg("unauthorized")
     if is_fingerprint(msg.get("fingerprint")):
@@ -448,9 +435,7 @@ async def _store_answer(redis, pipe, config, session_id, email, question_id, que
     owner = keys.text(await pipe.hget(keys.DEVICES, fingerprint))
     alert = None
     if owner != email:
-        others = {owner} | {
-            other for hashed in (await _all_responses(redis)).values()
-            for other, response in hashed.items() if response["fingerprint"] == fingerprint}
+        others = {owner} | {r["email"] for r in await _live_responses(redis) if r["fingerprint"] == fingerprint}
         alert = {"email": email, "also_seen_as": sorted(others - {email}),
                  "blocked": config.fingerprint_policy == "block"}
 
@@ -473,30 +458,36 @@ async def _store_answer(redis, pipe, config, session_id, email, question_id, que
 
 # ---- the host's side ----
 
-async def _all_responses(redis):
-    """{question_id: {email: response}} for every response Redis holds."""
-    found = [keys.text(key) async for key in redis.scan_iter(match=keys.RESPONSES_PATTERN)]
-    async with redis.pipeline() as pipe:
+def shared_devices(responses):
+    """Each device that two or more participants' responses came from, as {emails, responses}.
+
+    `responses` are rows with `email` and `fingerprint`, from Redis or SQLite. The fingerprint itself
+    is left out.
+    """
+    devices = {}
+    for response in responses:
+        if response["fingerprint"]:
+            devices.setdefault(response["fingerprint"], []).append(response["email"])
+    shared = [{"emails": sorted(set(emails)), "responses": len(emails)} for emails in devices.values()]
+    return sorted((device for device in shared if len(device["emails"]) > 1), key=lambda d: d["emails"])
+
+
+async def _live_responses(redis):
+    """Every response Redis holds, as rows shaped like the stored ones:
+    {question_id, email, submission, timestamp, fingerprint}."""
+    found = [keys.text(key) async for key in redis.scan_iter(match=keys.RESPONSES_PATTERN, count=keys.SCAN_COUNT)]
+    async with redis.pipeline(transaction=False) as pipe:
         for key in found:
             pipe.hgetall(key)
         hashes = await pipe.execute()
-    return {int(key.rpartition(":")[2]): {keys.text(email): json.loads(value) for email, value in held.items()}
-            for key, held in zip(found, hashes)}
-
-
-def _shared_devices(responses):
-    """The devices that two or more participants' stored responses came from."""
-    users = {}
-    for hashed in responses.values():
-        for email, response in hashed.items():
-            users.setdefault(response["fingerprint"], set()).add(email)
-    return [{"emails": emails} for emails in sorted(sorted(who) for who in users.values() if len(who) > 1)]
+    return [{"question_id": int(key.rpartition(":")[2]), "email": keys.text(email), **json.loads(value)}
+            for key, held in zip(found, hashes) for email, value in held.items()]
 
 
 def _results_source(conn, session_id, seen):
     """(the session, its questions, the accounts by email, the emails to list), all from SQLite."""
     session = get_listing(conn, session_id)
-    questions = polls.get(conn, session["poll_id"])["questions"]
+    questions = polls.questions(conn, session["poll_id"])
     people = {row["email"]: dict(row) for row in conn.execute(
         "SELECT email, first_name, last_name FROM accounts WHERE role = 'participant'")}
     roster = _roster(conn, session)
@@ -515,25 +506,22 @@ async def host_results_msg(db_path, redis, session_id, connected):
             (held, open_id), seen = await pipe.execute()
         if keys.text(held) != str(session_id):
             return None
-        responses = await _all_responses(redis)
-    session, questions, people, listed = await _in_db(
+        responses = await _live_responses(redis)
+    session, questions, people, listed = await sqlite.run(
         db_path, _results_source, session_id, [keys.text(email) for email in seen])
     question = next(q for q in questions if q["question_id"] == int(open_id))
-    answers = responses.get(question["question_id"], {})
-    data = {key: value for key, value in question.items()
-            if key not in ("question_id", "position", "type", "prompt")}
-    tallied = [
-        {**people[email], "submission": response["submission"], "timestamp": response["timestamp"]}
-        for email, response in answers.items()]
+    answers = {r["email"]: r for r in responses if r["question_id"] == question["question_id"]}
+    tallied = [{**people[email], "submission": r["submission"], "timestamp": r["timestamp"]}
+               for email, r in answers.items()]
     return {
         "type": "results",
         "session": {key: session[key] for key in ("session_id", "title", "group_name")},
-        "question": {**question, "total": len(questions)},
+        "question": {**polls.definition(question), "total": len(questions)},
         "connected": connected,
         "people": accounts.sort_people(
             [{**people[email], "answered": email in answers} for email in sorted(listed)]),
         "responded": len(answers),
         "roster_size": session["roster_size"],
-        "shared_devices": _shared_devices(responses),
-        "tally": REGISTRY[question["type"]].tally(data, tallied),
+        "shared_devices": [{"emails": device["emails"]} for device in shared_devices(responses)],
+        "tally": REGISTRY[question["type"]].tally(question["data"], tallied),
     }

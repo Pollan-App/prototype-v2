@@ -194,7 +194,9 @@ def _password_matches(password_hash, password):
 # ---- tokens ----
 
 def _token_hash(token):
-    return hashlib.sha256(token.encode()).hexdigest()
+    # surrogatepass: JSON can carry half of a surrogate pair. Issued tokens are ASCII, so no hash changes,
+    # and such a token simply matches none
+    return hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _signed_in_body(conn, account, ttl_hours):
@@ -214,14 +216,10 @@ def issue_token(conn, email, ttl_hours):
 
 def account_for_token(conn, token):
     """The account signed in with `token`, or None. An expired token is deleted."""
-    try:
-        token_hash = _token_hash(token)
-    except UnicodeEncodeError:
-        return None
     row = conn.execute(
         "SELECT a.email, a.first_name, a.last_name, a.role, t.expires_at "
         "FROM tokens t JOIN accounts a ON a.email = t.email WHERE t.token_hash = ?",
-        (token_hash,)).fetchone()
+        (_token_hash(token),)).fetchone()
     if row is None:
         return None
     if row["expires_at"] <= _iso(datetime.now(timezone.utc)):
@@ -232,12 +230,8 @@ def account_for_token(conn, token):
 
 def logout(conn, token):
     """Deletes this token, if there is one."""
-    try:
-        token_hash = _token_hash(token)
-    except UnicodeEncodeError:
-        return
     with conn:
-        conn.execute("DELETE FROM tokens WHERE token_hash = ?", (token_hash,))
+        conn.execute("DELETE FROM tokens WHERE token_hash = ?", (_token_hash(token),))
 
 
 def delete_expired_tokens(conn):

@@ -39,6 +39,10 @@ SESSION_ENDED = 4410  # the close code
 SERVER_NOT_RUNNING = "server is not running"
 END_TIMEOUT_SECONDS = 30  # ending a session waits for the final flush
 SHUTDOWN_TIMEOUT_SECONDS = 10
+# A burst (every participant answering, or fetching the next question, at once) waits for a free Redis
+# connection instead of failing: a plain pool refuses the 101st with "Too many connections".
+REDIS_CONNECTIONS = 100
+REDIS_WAIT_SECONDS = 10  # then the caller gets `unavailable`, as when Redis is down
 
 
 def _participant_count(text):
@@ -178,7 +182,8 @@ def _print_address(config):
 
 def _serve(config, data_dir):
     """Runs the app until it is told to stop. Returns whether it ever started."""
-    client = redis.asyncio.Redis(host="127.0.0.1", port=config.redis_port)
+    client = redis.asyncio.Redis.from_pool(redis.asyncio.BlockingConnectionPool(
+        host="127.0.0.1", port=config.redis_port, max_connections=REDIS_CONNECTIONS, timeout=REDIS_WAIT_SECONDS))
     app = create_app(config, data_dir, client)
     server = _Server(uvicorn.Config(
         app, host="0.0.0.0", port=config.port, log_level="warning",
@@ -339,6 +344,7 @@ async def _answer_later(ws, question, fingerprint):
               "submission": REGISTRY[question["type"]].random_submission(question), "fingerprint": fingerprint}
     with suppress(ConnectionClosed):  # the receiving loop deals with that
         await ws.send(json.dumps(answer))
+
 
 def _create_host(args):
     config = _load_config()

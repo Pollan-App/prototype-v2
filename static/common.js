@@ -18,7 +18,7 @@ function h(tag, attrs = {}, ...kids) {
 }
 
 // ---- Lightweight LaTeX: $inline$ and $$display$$ become DOM nodes (never innerHTML, so answers stay safe) ----
-// Covers what quiz questions use: ^ _ \frac \sqrt \mathbb/\mathbf/\mathrm/\text, greek, \log-style operators, common symbols.
+// Covers what poll questions use: ^ _ \frac \sqrt \mathbb/\mathbf/\mathrm/\text, greek, \log-style operators, common symbols.
 const TEX_SYMBOLS = {
   alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', iota: 'ι',
   kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', varphi: 'φ',
@@ -182,9 +182,6 @@ function tagPill(type) {
   return h('span', { class: 'tag' }, TYPE_TAGS[type] || '#' + type);
 }
 
-// The part of an email before the @, used as a short name.
-const shortName = (email) => email.split('@')[0];
-
 // "First Last" for anyone with first_name and last_name (accounts, people, roster entries).
 const fullName = (p) => `${p.first_name} ${p.last_name}`;
 
@@ -247,8 +244,8 @@ function makeAuth(storageKey, role) {
     auth.clear();
     location.reload();
   };
-  // Returns the signed-in user, or null if there is no valid login (or it is for the other page).
-  auth.user = async function () {
+  // Returns the signed-in account, or null if there is no valid login (or it is for the other page).
+  auth.account = async function () {
     if (!auth.token) return null;
     try {
       const me = await auth.api('/auth/me', { noReload: true });
@@ -292,8 +289,8 @@ function signInForm(auth, role, onLogin, onRegister) {
   const phone = role !== 'host';  // the participant page's phone-card layout
   return h('form', { class: phone ? 'phone' : 'card stack', style: phone ? '' : 'max-width:420px;margin:40px auto', onsubmit: go },
     phone ? h('div', { class: 'logo' }, h('span', { class: 'dot' }), 'Pollan') : '',
-    h('div', {}, h('h1', {}, phone ? 'Join your class' : 'Host sign in'),
-      h('p', { class: 'mute', style: 'margin:0' }, phone ? 'Sign in to answer your class’s polls.' : 'Only host accounts can run polls and export data.')),
+    h('div', {}, h('h1', {}, phone ? 'Join a session' : 'Host sign in'),
+      h('p', { class: 'mute', style: 'margin:0' }, phone ? 'Sign in to answer your host’s polls.' : 'Only host accounts can run polls and export data.')),
     field('Email', email), field('Password', pass), error,
     h('button', { class: 'btn pri', type: 'submit' }, 'Sign in'),
     onRegister ? h('p', { class: 'mute small', style: 'margin:0' }, 'New here? ',

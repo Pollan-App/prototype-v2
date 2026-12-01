@@ -1,22 +1,44 @@
-"""/auth/*, /groups, /participants, and the guards every router uses."""
+"""/auth/*, /groups, /participants, and what every router uses: the guards, `read_json` and `in_db`."""
 
-from contextlib import closing
 from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from starlette.requests import HTTPConnection
 
-from src.api.app import in_db, read_json
-from src.errors import Forbidden, Unauthorized
+from src.errors import BadRequest, Forbidden, Unauthorized
 from src.logic import accounts
 from src.logic.accounts import Account
-from src.storage.sqlite import connect
+from src.storage import sqlite
 
 LOOPBACK = ("127.0.0.1", "::1")
 
 router = APIRouter()
 
 
-# ---- guards: use as Depends(...) ----
+# ---- what every router uses ----
+
+async def read_json(request: Request) -> dict:
+    """The request body as a JSON object. Its fields are validated in `logic`."""
+    try:
+        body = await request.json()
+    except (ValueError, RecursionError):
+        raise BadRequest("the request body is not valid JSON") from None
+    if not isinstance(body, dict):
+        raise BadRequest("the request body must be a JSON object")
+    return body
+
+
+async def in_db(request: HTTPConnection, function, *args):
+    """`function(conn, *args)` on a new connection, in FastAPI's worker threads.
+
+    That pool is apart from the one the live path uses (`sqlite.run`), so sign-ins, which spend a
+    while hashing passwords, never hold up answers or the flush.
+    """
+    return await run_in_threadpool(sqlite.call, request.app.state.db_path, function, *args)
+
+
+# ---- guards: use as Depends(...); FastAPI runs these plain functions in its worker threads ----
 
 def bearer_token(request: Request):
     """The token in `Authorization: Bearer <token>`, or None."""
@@ -28,10 +50,7 @@ def bearer_token(request: Request):
 
 def signed_in(request: Request) -> Account:
     token = bearer_token(request)
-    account = None
-    if token is not None:
-        with closing(connect(request.app.state.db_path)) as conn:
-            account = accounts.account_for_token(conn, token)
+    account = None if token is None else sqlite.call(request.app.state.db_path, accounts.account_for_token, token)
     if account is None:
         raise Unauthorized("sign in to continue")
     return account
@@ -40,12 +59,6 @@ def signed_in(request: Request) -> Account:
 def host_only(account: Account = Depends(signed_in)) -> Account:
     if account.role != "host":
         raise Forbidden("only the host can do this")
-    return account
-
-
-def participant_only(account: Account = Depends(signed_in)) -> Account:
-    if account.role != "participant":
-        raise Forbidden("only participants can do this")
     return account
 
 
@@ -74,8 +87,7 @@ async def login(request: Request):
 def logout(request: Request):
     token = bearer_token(request)
     if token is not None:
-        with closing(connect(request.app.state.db_path)) as conn:
-            accounts.logout(conn, token)
+        sqlite.call(request.app.state.db_path, accounts.logout, token)
     return Response(status_code=204)
 
 

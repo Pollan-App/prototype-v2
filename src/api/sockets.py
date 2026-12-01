@@ -1,4 +1,4 @@
-"""The participant and host websockets (spec: *Websockets*).
+"""The participant and host websockets, and the event hub that wakes them (spec: *Websockets*).
 
 Each socket has one inbox, holding both the events from the hub and what the client does, and one loop
 that reads it. So only that loop ever sends.
@@ -6,15 +6,18 @@ that reads it. So only that loop ever sends.
 
 import asyncio
 import json
-from contextlib import asynccontextmanager, suppress
+import logging
+from contextlib import asynccontextmanager, contextmanager, suppress
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from src.api.app import in_db
+from src.api.accounts import in_db
 from src.errors import Unavailable
 from src.logic import accounts, sessions
+from src.storage import keys
 
 AUTH_TIMEOUT_SECONDS = 10
+RESUBSCRIBE_SECONDS = 0.5
 
 BAD_FIRST_MESSAGE = 4400
 UNAUTHORIZED = 4401
@@ -27,6 +30,52 @@ ERROR_CLOSES = {"unauthorized": UNAUTHORIZED, "device_blocked": FORBIDDEN}
 PARTICIPANT_EVENTS = {"question", "session_ended", "resync"}
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
+
+
+class EventHub:
+    """The app's one subscription to the live events, fanned out to a queue per websocket.
+
+    Each time the subscription is (re)made, every queue gets `{"type": "resync"}`, since events may
+    have been missed.
+    """
+
+    def __init__(self, redis):
+        self.redis = redis
+        self.subscribed = asyncio.Event()
+        self._queues = {}  # queue -> the event types it wants, or None for all
+
+    @contextmanager
+    def listen(self, types=None):
+        """A queue that receives the events of these types from now on."""
+        queue = asyncio.Queue()
+        self._queues[queue] = types
+        try:
+            yield queue
+        finally:
+            del self._queues[queue]
+
+    def _send(self, event):
+        for queue, types in self._queues.items():
+            if types is None or event["type"] in types:
+                queue.put_nowait(event)
+
+    async def run(self):
+        """Reads events until cancelled. While Redis is down it keeps trying, and sockets stay open."""
+        while True:
+            try:
+                async with self.redis.pubsub() as pubsub:
+                    await pubsub.subscribe(keys.EVENTS)
+                    async for message in pubsub.listen():
+                        if message["type"] == "subscribe":
+                            self.subscribed.set()
+                            self._send({"type": "resync"})
+                        elif message["type"] == "message":
+                            self._send(json.loads(message["data"]))
+            except Exception:
+                logger.warning("the event subscription failed; subscribing again", exc_info=True)
+            await asyncio.sleep(RESUBSCRIBE_SECONDS)
 
 
 class _Refused(Exception):
@@ -195,8 +244,11 @@ async def host_socket(websocket: WebSocket):
 async def _serve_host(websocket, inbox, session_id):
     """Sends `results` at once, then after events, no more often than the configured cap allows.
 
-    An event after a quiet spell is sent at once; those arriving within the interval of the last
-    update are combined into one at its end. Alerts are forwarded as they come.
+    Every event already waiting is handled before an update is built, and each update is recomputed
+    from what Redis holds then, so a burst of responses costs one update that reflects them all, and
+    the view never falls behind. With a cap, an event after a quiet spell is sent at once; those
+    arriving within the interval of the last update are combined into one at its end. Alerts are
+    forwarded as they come.
     """
     state = websocket.app.state
     cap = state.config.host_view_max_updates_per_second
@@ -205,7 +257,9 @@ async def _serve_host(websocket, inbox, session_id):
     due, not_before = True, clock()
     while True:
         wait = not_before - clock()
-        if due and wait <= 0:
+        if not inbox.empty():
+            event = inbox.get_nowait()
+        elif due and wait <= 0:
             due, not_before = False, clock() + interval
             try:
                 message = await sessions.host_results_msg(
@@ -218,10 +272,11 @@ async def _serve_host(websocket, inbox, session_id):
                 continue
             await websocket.send_json(message)
             continue
-        try:
-            event = await asyncio.wait_for(inbox.get(), wait if due else None)
-        except TimeoutError:
-            continue
+        else:
+            try:
+                event = await asyncio.wait_for(inbox.get(), wait if due else None)
+            except TimeoutError:
+                continue
         if event["type"] == "gone":
             return
         if event["type"] == "client":  # the host has nothing to say

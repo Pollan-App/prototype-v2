@@ -6,10 +6,8 @@ The one SQL statement outside `logic/`: the flush makes no decisions, it only mo
 import asyncio
 import json
 import logging
-from contextlib import closing
 
-from src.storage import keys
-from src.storage.sqlite import connect
+from src.storage import keys, sqlite
 
 logger = logging.getLogger(__name__)
 
@@ -20,9 +18,9 @@ _UPSERT = (
     "submission = excluded.submission, timestamp = excluded.timestamp, fingerprint = excluded.fingerprint")
 
 
-def _write(db_path, rows):
+def _write(conn, rows):
     """All the rows in one transaction."""
-    with closing(connect(db_path)) as conn, conn:
+    with conn:
         conn.executemany(_UPSERT, rows)
 
 
@@ -32,21 +30,23 @@ async def flush(redis, db_path, session_id):
     The members leave the set before their responses are read, so a response replaced while this runs
     is marked again and saved next time. If anything fails they are put back, and the error is raised.
     """
-    members = await redis.smembers(keys.UNFLUSHED)
+    members = [keys.text(member) for member in await redis.smembers(keys.UNFLUSHED)]
     if not members:
         return
     await redis.srem(keys.UNFLUSHED, *members)
     try:
+        marked = [member.partition(":")[::2] for member in members]  # (question_id, email)
+        async with redis.pipeline(transaction=False) as pipe:  # one round trip for them all
+            for question_id, email in marked:
+                pipe.hget(keys.responses(question_id), email)
+            stored = await pipe.execute()
         rows = []
-        for member in members:
-            question_id, _, email = keys.text(member).partition(":")
-            stored = await redis.hget(keys.responses(question_id), email)
-            if stored is None:
-                continue
-            response = json.loads(stored)
-            rows.append((session_id, int(question_id), email, json.dumps(response["submission"]),
-                         response["timestamp"], response["fingerprint"]))
-        await asyncio.to_thread(_write, db_path, rows)
+        for (question_id, email), value in zip(marked, stored):
+            if value is not None:
+                response = json.loads(value)
+                rows.append((session_id, int(question_id), email, json.dumps(response["submission"]),
+                             response["timestamp"], response["fingerprint"]))
+        await sqlite.run(db_path, _write, rows)
     except BaseException:  # a cancelled flush has not saved them either
         await redis.sadd(keys.UNFLUSHED, *members)
         raise
@@ -60,11 +60,11 @@ async def flush_running(redis, db_path, lock):
             await flush(redis, db_path, int(session_id))
 
 
-async def flush_loop(app):
-    """Flushes every `flush_interval_seconds`, until cancelled. A failure is logged and tried again."""
+async def flush_loop(redis, db_path, lock, interval):
+    """Flushes every `interval` seconds, until cancelled. A failure is logged and tried again."""
     while True:
-        await asyncio.sleep(app.state.config.flush_interval_seconds)
+        await asyncio.sleep(interval)
         try:
-            await flush_running(app.state.redis, app.state.db_path, app.state.flush_lock)
+            await flush_running(redis, db_path, lock)
         except Exception:
             logger.warning("the flush failed; it will be tried again", exc_info=True)

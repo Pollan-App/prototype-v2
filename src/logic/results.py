@@ -12,7 +12,7 @@ from collections import Counter
 from contextlib import contextmanager
 
 from src.errors import Conflict, NotFound
-from src.logic import accounts, polls
+from src.logic import accounts, polls, sessions
 from src.logic.questions import REGISTRY
 
 _NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?", re.ASCII)
@@ -73,13 +73,6 @@ def _people(conn, emails):
         [dict(row) for row in rows if row["email"] in emails])}
 
 
-def _questions(conn, poll_id):
-    """The poll's questions in order, each with its type's data apart from what every question has."""
-    shared = ("question_id", "position", "type", "prompt")
-    return [{**{key: question[key] for key in shared},
-             "data": {key: value for key, value in question.items() if key not in shared}}
-            for question in polls.get(conn, poll_id)["questions"]]
-
 
 # ---- the rules ----
 
@@ -128,15 +121,6 @@ def _scores(conn, session, questions, responses):
                              for email, person in _people(conn, listed).items()]}
 
 
-def _shared_devices(responses):
-    """Each device two or more participants' responses came from. The fingerprint itself is left out."""
-    devices = {}
-    for response in responses:
-        if response["fingerprint"]:
-            devices.setdefault(response["fingerprint"], []).append(response["email"])
-    shared = [{"emails": sorted(set(emails)), "responses": len(emails)} for emails in devices.values()]
-    return sorted((device for device in shared if len(device["emails"]) > 1), key=lambda d: d["emails"])
-
 
 # ---- the summary ----
 
@@ -144,7 +128,7 @@ def summary(conn, session_id):
     """Everything about a session, as `GET /sessions/{id}/summary` returns it."""
     with _snapshot(conn):
         session = _session(conn, session_id)
-        questions = _questions(conn, session["poll_id"])
+        questions = polls.questions(conn, session["poll_id"])
         responses = _responses(conn, session_id)
         opened = {row["question_id"] for row in conn.execute(
             "SELECT question_id FROM session_questions WHERE session_id = ?", (session_id,))}
@@ -173,7 +157,7 @@ def summary(conn, session_id):
                         for p in attendance if p["status"] == "present"],
             "absent": [{key: p[key] for key in _PERSON} for p in attendance if p["status"] == "absent"]},
         "scores": scores,
-        "shared_devices": _shared_devices(responses),
+        "shared_devices": sessions.shared_devices(responses),
     }
 
 
@@ -206,7 +190,7 @@ def results_csv(conn, session_id):
     """One row per response, by question and then by person."""
     with _snapshot(conn):
         session = _session(conn, session_id)
-        questions = _questions(conn, session["poll_id"])
+        questions = polls.questions(conn, session["poll_id"])
         responses = _responses(conn, session_id)
         people = _people(conn, {r["email"] for r in responses})
 
@@ -242,7 +226,7 @@ def scores_csv(conn, session_id):
     """One row per participant in the summary's scores."""
     with _snapshot(conn):
         session = _session(conn, session_id)
-        scores = _scores(conn, session, _questions(conn, session["poll_id"]), _responses(conn, session_id))
+        scores = _scores(conn, session, polls.questions(conn, session["poll_id"]), _responses(conn, session_id))
     if scores is None:
         raise Conflict("this poll has no scored questions")
     header = [*_PERSON, "score"]

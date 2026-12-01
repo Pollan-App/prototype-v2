@@ -1,6 +1,8 @@
 """SQLite connections and the schema (spec: *Storage*)."""
 
+import asyncio
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from src.errors import SchemaVersionError
@@ -18,6 +20,17 @@ def connect(path):
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
+
+
+def call(path, function, *args):
+    """`function(conn, *args)` on a new connection, which is closed afterwards."""
+    with closing(connect(path)) as conn:
+        return function(conn, *args)
+
+
+async def run(path, function, *args):
+    """`call` in a worker thread, so the event loop is never blocked."""
+    return await asyncio.to_thread(call, path, function, *args)
 
 
 def init_db(path):
