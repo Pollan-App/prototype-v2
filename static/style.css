@@ -130,7 +130,7 @@ textarea.code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size
 .status { min-height: 1.5em; font-size: 15px; }
 .status.good { color: var(--live); } .status.bad { color: var(--bad); } .status.warn { color: var(--warn); }
 
-/* student: the phone-sized card */
+/* participant: the phone-sized card */
 .phone {
   max-width: 420px; margin: 8px auto; background: var(--card); border: 1px solid var(--line); border-radius: 22px;
   padding: 24px; min-height: 520px; display: flex; flex-direction: column; gap: 14px;
@@ -154,7 +154,7 @@ textarea.code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size
 .choice[aria-pressed=true] i { background: var(--acc); color: var(--acc-t); border-color: var(--acc); }
 .choice span { min-width: 0; overflow-wrap: anywhere; }
 
-/* student: slider (min on the left, max on the right) */
+/* participant: slider (min on the left, max on the right) */
 .slider-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .slider-row input[type=range] { flex: 1; min-width: 0; accent-color: var(--acc); height: 32px; }
 .slider-row .end { font-variant-numeric: tabular-nums; min-width: 2ch; }
@@ -162,8 +162,9 @@ textarea.code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size
 .slider-type label { margin: 0; font-weight: 500; }
 .slider-type input { width: 7rem; }
 .slider-type input.invalid { border-color: var(--bad); }
+input.invalid, textarea.invalid { border-color: var(--bad); }
 
-/* student: draggable order blocks (the arrow buttons are the keyboard way to move them) */
+/* participant: draggable order blocks (the arrow buttons are the keyboard way to move them) */
 .blocks { position: relative; display: grid; gap: 8px; }
 .block {
   position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-height: 56px;

@@ -117,7 +117,7 @@ def create_app(config, data_dir, redis):
 
     @app.get("/")
     def participant_page():
-        return FileResponse(STATIC_DIR / "student.html")
+        return FileResponse(STATIC_DIR / "participant.html")
 
     @app.get("/host")
     def host_page():

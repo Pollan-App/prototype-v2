@@ -1,4 +1,4 @@
-// Shared by the student and host pages.
+// Shared by the participant and host pages.
 const $ = (sel, el = document) => el.querySelector(sel);
 
 // Tiny element builder. Text goes in with textContent, never innerHTML: answers are user input.
@@ -185,21 +185,29 @@ function tagPill(type) {
 // The part of an email before the @, used as a short name.
 const shortName = (email) => email.split('@')[0];
 
+// "First Last" for anyone with first_name and last_name (accounts, people, roster entries).
+const fullName = (p) => `${p.first_name} ${p.last_name}`;
+
+// Last name, then first name, ignoring case: the order the server lists people in.
+const byName = (a, b) => a.last_name.toLowerCase().localeCompare(b.last_name.toLowerCase())
+  || a.first_name.toLowerCase().localeCompare(b.first_name.toLowerCase());
+
 function fmtTime(iso) {
   return iso ? new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
 }
 
-// The address students should open, in the top bar (#net).
+// The address participants should open, in the top bar (#net). Left empty when the server can't tell.
 async function showAddress(label) {
   const el = $('#net');
   if (!el) return;
   try {
     const info = await (await fetch('/info')).json();
-    el.replaceChildren(label + ' ', h('b', {}, info.student_url.replace(/^https?:\/\//, '')));
+    if (!info.participant_url) return;
+    el.replaceChildren(label + ' ', h('b', {}, info.participant_url.replace(/^https?:\/\//, '')));
   } catch { /* the header just stays empty */ }
 }
 
-// A login kept per tab (sessionStorage), so two students can sign in from two tabs of one browser.
+// A login kept per tab (sessionStorage), so two participants can sign in from two tabs of one browser.
 function makeAuth(storageKey, role) {
   const store = {
     get() { try { return sessionStorage.getItem(storageKey); } catch { return null; } },
@@ -208,7 +216,7 @@ function makeAuth(storageKey, role) {
   };
   const auth = {
     token: store.get(),
-    set(user) { auth.token = user.token; store.set(user.token); },
+    set(login) { auth.token = login.token; store.set(login.token); },  // login: {token, expires_at, account}
     clear() { auth.token = null; store.clear(); },
   };
   auth.api = async function (path, opts = {}) {
@@ -219,8 +227,11 @@ function makeAuth(storageKey, role) {
     });
     if (res.status === 401 && auth.token && !opts.noReload) { auth.clear(); location.reload(); }
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || res.statusText);
+      const body = await res.json().catch(() => ({}));
+      const err = new Error(body.error || res.statusText);
+      err.field = body.field;  // the input at fault, when there is one
+      err.status = res.status;
+      throw err;
     }
     if (opts.raw) return res;
     return res.status === 204 ? null : res.json();
@@ -255,7 +266,15 @@ function field(label, input) {
   return h('div', { class: 'field' }, h('label', { for: id }, label), input);
 }
 
-// Sign-in form. For students it sits in the phone card and links to the registration form.
+// Shows a server error under a form; marks the input named by the error's `field` (inputs: {field: element}).
+function formError(errorEl, err, inputs = {}) {
+  Object.values(inputs).forEach(i => i.classList.remove('invalid'));
+  errorEl.textContent = err.message;
+  const input = inputs[err.field];
+  if (input) { input.classList.add('invalid'); input.focus(); }
+}
+
+// Sign-in form. For participants it sits in the phone card and links to the registration form.
 function signInForm(auth, role, onLogin, onRegister) {
   const email = h('input', { type: 'email', autocomplete: 'username', required: true, placeholder: role === 'host' ? 'host@gmail.com' : 'you@stevens.edu' });
   const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -264,17 +283,17 @@ function signInForm(auth, role, onLogin, onRegister) {
     e.preventDefault();
     error.textContent = '';
     try {
-      const user = await auth.api('/auth/login', { method: 'POST', body: { email: email.value, password: pass.value } });
-      if (user.role !== role) throw new Error(role === 'host' ? 'This page is for hosts. Students sign in at /.' : 'Hosts sign in at /host.');
-      auth.set(user);
-      onLogin(user);
-    } catch (err) { error.textContent = err.message; }
+      const login = await auth.api('/auth/login', { method: 'POST', body: { email: email.value, password: pass.value } });
+      if (login.account.role !== role) throw new Error(role === 'host' ? 'This page is for hosts. Participants sign in at /.' : 'Hosts sign in at /host.');
+      auth.set(login);
+      onLogin(login.account);
+    } catch (err) { formError(error, err, { email, password: pass }); }
   };
-  const student = role !== 'host';
-  return h('form', { class: student ? 'phone' : 'card stack', style: student ? '' : 'max-width:420px;margin:40px auto', onsubmit: go },
-    student ? h('div', { class: 'logo' }, h('span', { class: 'dot' }), 'Pollan') : '',
-    h('div', {}, h('h1', {}, student ? 'Join your class' : 'Host sign in'),
-      h('p', { class: 'mute', style: 'margin:0' }, student ? 'Sign in to answer your class’s polls.' : 'Only host accounts can run polls and export data.')),
+  const phone = role !== 'host';  // the participant page's phone-card layout
+  return h('form', { class: phone ? 'phone' : 'card stack', style: phone ? '' : 'max-width:420px;margin:40px auto', onsubmit: go },
+    phone ? h('div', { class: 'logo' }, h('span', { class: 'dot' }), 'Pollan') : '',
+    h('div', {}, h('h1', {}, phone ? 'Join your class' : 'Host sign in'),
+      h('p', { class: 'mute', style: 'margin:0' }, phone ? 'Sign in to answer your class’s polls.' : 'Only host accounts can run polls and export data.')),
     field('Email', email), field('Password', pass), error,
     h('button', { class: 'btn pri', type: 'submit' }, 'Sign in'),
     onRegister ? h('p', { class: 'mute small', style: 'margin:0' }, 'New here? ',
@@ -291,11 +310,11 @@ function registerForm(auth, onLogin, onBack) {
     e.preventDefault();
     error.textContent = '';
     try {
-      await auth.api('/auth/register', { method: 'POST', body: { email: email.value, password: pass.value, first_name: first.value, last_name: last.value } });
-      const user = await auth.api('/auth/login', { method: 'POST', body: { email: email.value, password: pass.value } });
-      auth.set(user);
-      onLogin(user);
-    } catch (err) { error.textContent = err.message; }
+      // registering also signs in: the answer is the same as a login's
+      const login = await auth.api('/auth/register', { method: 'POST', body: { email: email.value, password: pass.value, first_name: first.value, last_name: last.value } });
+      auth.set(login);
+      onLogin(login.account);
+    } catch (err) { formError(error, err, { email, password: pass, first_name: first, last_name: last }); }
   };
   return h('form', { class: 'phone', onsubmit: go },
     h('div', { class: 'logo' }, h('span', { class: 'dot' }), 'Pollan'),
