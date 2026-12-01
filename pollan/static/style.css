@@ -264,3 +264,63 @@ pre.code {
 .tex-sqrt { display: inline-flex; align-items: stretch; }
 .tex-radicand { border-top: 1px solid currentColor; padding: 0 .15em; margin-top: .12em; }
 .tex-index { font-size: .6em; align-self: flex-start; }
+
+/* segmented control: the theme switch, the written-answers view switch, the Polls tab switch */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); flex: none; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; font-weight: 600; font-size: 14px; cursor: pointer; color: var(--mute); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover:not([aria-pressed=true]) { color: var(--ink); background: var(--bg); }
+.seg button[aria-pressed=true] { background: var(--acc); color: var(--acc-t); }
+.theme-switch button { padding: 4px 10px; font-size: 13px; }
+
+/* fill in the blank: the marker in the question, and the boxes under it */
+.blank {
+  display: inline-block; min-width: 3.2ch; margin: 0 .2em; padding: 0 .35em; border-bottom: 3px solid var(--acc); color: var(--acc);
+  text-align: center; font-size: .72em; font-weight: 700; line-height: 1.5; font-family: "Instrument Sans", system-ui, sans-serif;
+}
+pre.code .blank { font-size: .9em; }
+.blank-row { display: flex; align-items: center; gap: 10px; }
+.blank-row input { flex: 1; min-width: 0; }
+.blank-n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--acc); color: var(--acc-t); display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+
+/* written answers on the host page: ticks, and a roomier grid for the list */
+.answers-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
+.ans.tall { max-height: 520px; }
+.mark { font-weight: 700; margin-right: 6px; }
+.mark.right { color: var(--live); }
+.mark.wrong { color: var(--bad); }
+.bar .val b { font-weight: 700; }
+.bar .val small { color: var(--mute); font-size: inherit; }
+
+/* presenter mode: no names anywhere, percentages, and bigger type for a projector */
+body.presenting #bar, body.presenting #logout { display: none; }
+body.presenting main { max-width: 1400px; }
+body.presenting { --cloud-scale: 1.7; }
+body.presenting .host-prompt { font-size: clamp(30px, 4vw, 58px); line-height: 1.2; }
+body.presenting .bars { gap: 18px; }
+body.presenting .bar .l { font-size: clamp(18px, 2.4vw, 32px); }
+body.presenting .bar .t { height: 44px; border-radius: 10px; }
+body.presenting .hist-bar-wrap { height: 320px; }
+body.presenting .hist-count, body.presenting .hist-label { font-size: 16px; }
+body.presenting .cloud { min-height: 280px; }
+body.presenting .ans { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); max-height: none; font-size: clamp(18px, 2vw, 30px); }
+body.presenting .order-answer { font-size: clamp(18px, 2vw, 28px); }
+body.presenting .footer-row { opacity: .9; }
+.presenter-note { color: var(--mute); font-size: 14px; }
+
+/* poll builder */
+.qhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.qhead .num { font-weight: 700; font-size: 18px; }
+.qhead select { width: auto; flex: 1; min-width: 180px; max-width: 280px; }
+.qhead .tools { display: flex; gap: 6px; margin-left: auto; }
+.opt { display: flex; align-items: center; gap: 8px; }
+.opt input[type=text] { flex: 1; min-width: 0; }
+.opt input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex: none; }
+.opt .n { flex: none; width: 1.6rem; color: var(--mute); font-weight: 700; }
+.nums { display: flex; gap: 14px; flex-wrap: wrap; }
+.nums .field { width: 120px; }
+.sub { font-weight: 600; margin: 14px 0 6px; }
+.hint { color: var(--mute); font-size: 14px; margin: 4px 0 8px; }
+.add-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.builder .err ul { margin: 4px 0 0; padding-left: 18px; }
+.bar.good.quiet .l span:first-child::after { content: none; }

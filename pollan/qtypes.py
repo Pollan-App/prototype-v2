@@ -2,11 +2,13 @@
 
 A question is a dict with `type`, `options` and `correct` (see `ParsedQuestion` in `parser`). An answer is
 stored as text: free response is the text itself, every other type is a JSON list (mcq [i], msq [i, j, ...],
-slider [value], order [item index, ...] in the student's order). To add a type: write a class here, register
-it in TYPES, give it a #tag in `parser.TAGS` and an input in static/student.js and a view in static/host.js.
+slider [value], order [item index, ...] in the student's order, fib [text per blank]). To add a type: write a
+class here, register it in TYPES, give it a #tag in `parser.TAGS` and an input in static/student.js and a view in
+static/host.js.
 """
 import json
 import random
+import re
 
 from . import config
 from .errors import Invalid
@@ -23,14 +25,26 @@ def _is_int(v):
 
 class QuestionType:
     name = None
+    lists_answers = False  # the host also sees every answer as text (a word cloud and a list), not only bars
 
     def graded(self, question):
         """Whether answers to this question are scored (a correct answer was marked)."""
         return bool(question["correct"])
 
-    def check(self, options, correct):
-        """Raise Invalid unless options/correct make a valid question of this type (used when editing one)."""
+    def check(self, options, correct, prompt=None):
+        """Raise Invalid unless options/correct make a valid question of this type (used when editing or
+        creating one). `prompt` is given when it is known, for types whose prompt is part of the question."""
         raise NotImplementedError
+
+    def tidy(self, options, correct):
+        """(options, correct) with the spaces around their texts trimmed, for a client that sends them as typed."""
+        if isinstance(options, list):
+            options = [o.strip() if isinstance(o, str) else o for o in options]
+        return options, correct
+
+    def default_correct(self, options):
+        """The `correct` of a question whose client left it out, or None if it cannot be guessed."""
+        return []
 
     def for_students(self, payload):
         """Adjust the question payload sent to students (it never contains the correct answers)."""
@@ -85,7 +99,7 @@ def _texts(options, least):
 
 
 class Choice(ListType):
-    def check(self, options, correct):
+    def check(self, options, correct, prompt=None):
         if not _texts(options, 1):
             raise Invalid("a choice question needs at least one option, each a non-empty text")
         if not isinstance(correct, list) or not all(_is_int(i) and 0 <= i < len(options) for i in correct):
@@ -133,11 +147,15 @@ class MultipleChoice(Choice):
 
 class FreeResponse(QuestionType):
     name = "frq"
+    lists_answers = True
 
     def graded(self, question):
         return False
 
-    def check(self, options, correct):
+    def default_correct(self, options):
+        return None
+
+    def check(self, options, correct, prompt=None):
         if options not in (None, []) or correct is not None:
             raise Invalid("a free-response question has no options and no correct answer")
 
@@ -163,7 +181,10 @@ class FreeResponse(QuestionType):
 class Slider(ListType):
     name = "slider"
 
-    def check(self, options, correct):
+    def default_correct(self, options):
+        return None  # a slider needs a value: there is nothing to guess
+
+    def check(self, options, correct, prompt=None):
         ok = (isinstance(options, list) and len(options) == 2 and all(map(_is_int, options))
               and options[0] < options[1] <= options[0] + 100)
         if not ok:
@@ -197,7 +218,10 @@ class Slider(ListType):
 class Order(ListType):
     name = "order"
 
-    def check(self, options, correct):
+    def default_correct(self, options):
+        return list(range(len(options))) if isinstance(options, list) else None
+
+    def check(self, options, correct, prompt=None):
         if not _texts(options, 2):
             raise Invalid("an order question needs at least two items, listed in the correct order")
         if correct != list(range(len(options))):
@@ -232,7 +256,108 @@ class Order(ListType):
         return ids
 
 
-TYPES = {t.name: t for t in (SingleChoice(), MultipleChoice(), FreeResponse(), Slider(), Order())}
+# A blank in a prompt is three or more underscores in a row ("A ___ is LIFO"). Two underscores or names like
+# my_var are not blanks. static/common.js uses the same rule to draw the blanks.
+BLANK = re.compile(r"_{3,}")
+MAX_BLANK_CHARS = 128  # what a student can type into one blank
+MAX_ACCEPTED = 20  # accepted spellings per blank
+
+
+def blank_count(prompt):
+    """How many blanks a prompt has (static/common.js counts them the same way)."""
+    return len(BLANK.findall(prompt or ""))
+
+
+def _same(a, b):
+    """Whether two texts are the same answer: ignoring capitals and how the spaces fall."""
+    return " ".join(str(a).split()).casefold() == " ".join(str(b).split()).casefold()
+
+
+class FillBlank(QuestionType):
+    """A prompt with blanks (`___`) that each take a short text. `correct` lists the accepted spellings of every
+    blank, in order, e.g. [["stack"], ["queue", "line"]]; an empty `correct` means not scored. A student's
+    answer is stored as the list of their texts, one per blank (an empty string for a blank left empty). It is
+    correct when every blank matches one of its accepted spellings (capitals and extra spaces don't matter)."""
+    name = "fib"
+    lists_answers = True
+
+    def check(self, options, correct, prompt=None):
+        # 1. a fib question keeps nothing in `options`: the accepted answers live in `correct`
+        if options not in (None, []):
+            raise Invalid("a fill-in-the-blank question has no options (its accepted answers are `correct`)")
+        # 2. the prompt (when we are given it) must contain at least one blank
+        blanks = None if prompt is None else blank_count(prompt)
+        if blanks == 0:
+            raise Invalid("a fill-in-the-blank prompt needs at least one blank (three or more underscores: ___)")
+        if not isinstance(correct, list):
+            raise Invalid("correct must list the accepted answers of every blank (an empty list means not scored)")
+        if not correct:
+            return  # [] is allowed: the question is simply not scored
+        # 3. one list of accepted answers per blank, no more and no fewer
+        if blanks is not None and len(correct) != blanks:
+            raise Invalid(f"the prompt has {blanks} blank{'s' * (blanks != 1)} but {len(correct)} "
+                          f"{'has' if len(correct) == 1 else 'have'} accepted answers")
+        # 4. every list holds 1..MAX_ACCEPTED non-empty texts of a sane length
+        for accepted in correct:
+            if not (isinstance(accepted, list) and 1 <= len(accepted) <= MAX_ACCEPTED
+                    and all(isinstance(a, str) and a.strip() and len(a) <= MAX_BLANK_CHARS for a in accepted)):
+                raise Invalid(f"every blank needs 1 to {MAX_ACCEPTED} accepted answers, each a non-empty text "
+                              f"of at most {MAX_BLANK_CHARS} characters")
+
+    def tidy(self, options, correct):
+        if isinstance(correct, list):
+            correct = [[a.strip() if isinstance(a, str) else a for a in accepted] if isinstance(accepted, list)
+                       else accepted for accepted in correct]
+        return options, correct
+
+    def for_students(self, payload):
+        # Students are told how many blanks there are (so the page can draw one box each) but never the answers.
+        # max(1, ...) means a prompt with no marker still gets a single box instead of none.
+        return {**payload, "blanks": max(1, blank_count(payload.get("prompt")))}
+
+    def normalise(self, question, submission):
+        """Turn what a student sent into what is stored (a JSON list of texts), or None if it is not acceptable."""
+        blanks = question.get("blanks") or max(1, blank_count(question.get("prompt")))
+        if isinstance(submission, str) and blanks == 1:
+            submission = [submission]  # be forgiving: a bare string is fine when there is only one blank
+        if not (isinstance(submission, list) and len(submission) == blanks
+                and all(isinstance(t, str) for t in submission)):
+            return None
+        texts = [t.strip() for t in submission]
+        # at least one blank must be filled in (the others may stay empty), and none may be too long
+        if not any(texts) or any(len(t) > MAX_BLANK_CHARS for t in texts):
+            return None
+        return json.dumps(texts, ensure_ascii=False)
+
+    @staticmethod
+    def _right(correct, stored):
+        """Whether a stored answer is right: every blank equals one of the spellings accepted for that blank."""
+        texts = json.loads(stored)
+        return len(texts) == len(correct) and all(
+            any(_same(text, a) for a in accepted) for text, accepted in zip(texts, correct))
+
+    def is_correct(self, question, stored):
+        return self._right(question["correct"], stored) if question["correct"] else None
+
+    def text(self, question, stored):
+        """The answer as one line of text, for the word cloud, the answer list and the exports."""
+        texts = json.loads(stored)
+        return texts[0] if len(texts) == 1 else " | ".join(t or "–" for t in texts)
+
+    def tally(self, question, correct, stored_answers):
+        if not correct:
+            return None  # not scored: only the answers are shown
+        # two bars: how many answers were fully right and how many were not (the host also sees every answer's text)
+        right = sum(1 for stored in stored_answers if self._right(correct, stored))
+        return {"labels": ["Correct", "Not correct"], "counts": [right, len(stored_answers) - right], "good": [0]}
+
+    def random_answer(self, rng, question):
+        # simulated students never see the accepted answers, so they just type random words
+        blanks = question.get("blanks") or max(1, blank_count(question.get("prompt")))
+        return [" ".join(rng.sample(WORDS, rng.randint(1, 2))) for _ in range(blanks)]
+
+
+TYPES = {t.name: t for t in (SingleChoice(), MultipleChoice(), FreeResponse(), Slider(), Order(), FillBlank())}
 
 
 def get(name):

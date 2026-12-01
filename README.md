@@ -10,10 +10,12 @@ The finished project will run locally on a Raspberry Pi behind a travel router, 
 
 What the mockup demonstrates:
 
-- uploading a poll from a markdown file (in the host page or the terminal),
+- making a poll in the host page with the poll builder, or uploading one from a markdown file (in the host page or the terminal),
 - starting a session of that poll for a group, or open to everyone signed in,
 - students answering from a phone or laptop browser over a websocket (or simulated students, from the terminal),
-- the host's live view of answer counts, who has answered, a word cloud for free response, and shared-device alerts,
+- the host's live view of answer counts, who has answered, free-response and fill-in-the-blank answers as a word cloud and/or a list, and shared-device alerts,
+- a presenter mode that hides every student name and shows percentages, for projecting the results,
+- a light, dark or match-the-device theme on both pages,
 - periodic saving from Redis to SQLite, and sessions that carry on after a crash or unplug,
 - end-of-session results: counts per option, scores, absentees, fingerprint collisions, and results and attendance CSV exports and an Excel workbook (for any past session too).
 
@@ -60,7 +62,11 @@ Global flags go before the command: `--db PATH` and `--redis-url URL`. Environme
 
 After `serve` is running, in a browser:
 
-- **Host:** `http://localhost:8000/host`, sign in as `host@gmail.com` / `67`. The tabs are *Run session* (pick a class, or *Open to everyone*, and a poll, then *Start poll*; move on with *Next question*, and finish with *End session*), *Polls* (paste a poll file, *Check and save*), *Results* (every session's summary) and *Export* (the files of any session). *Show answer* reveals the correct bars, so they stay hidden while the screen is projected.
+- **Host:** `http://localhost:8000/host`, sign in as `host@gmail.com` / `67`. The tabs are *Run session* (pick a class, or *Open to everyone*, and a poll, then *Start poll*; move on with *Next question*, and finish with *End session*), *Polls* (*Build in the app*, or *Upload Markdown*: paste a poll file, *Check and save*), *Results* (every session's summary) and *Export* (the files of any session). *Show answer* reveals the correct bars (and, for fill in the blank, the accepted answers and a tick or cross on each answer), so they stay hidden while the screen is projected.
+- **Poll builder** (*Polls* tab, *Build in the app*): give the poll a title, add questions of any type, tick the correct options, then *Save poll*. For a fill-in-the-blank question type `___` where each blank goes (or press *Insert blank*) and list what is accepted for each. Your draft is kept in the browser until you save it, *Copy* duplicates a question, and clicking a saved poll offers *Edit a copy in the builder* (a saved poll itself cannot be edited yet).
+- **Presenter mode** (button on the live view and the results page, or press `P`; `Esc` leaves it): the roster, the names under written answers, shared-device warnings, attendance and the student table are all left out, bars show percentages, and the type gets bigger. It only changes what is drawn on the host's screen: the page is still sent the names, so shared-device warnings are waiting in *Results* afterwards.
+- **Written answers** (free response and fill in the blank) can be shown as a *Word cloud*, a *List* (every answer, newest first) or *Both*.
+- **Theme:** *Auto / Light / Dark* in the top bar of both pages (Auto follows the device); the choice is remembered in the browser.
 - **Students:** `http://<this machine's address>:8000/` (`serve` prints it, and the host page shows it) on phones or other tabs. Sign in as `0@gmail.com` / `0`, `1@gmail.com` / `1`, and so on up to 49, or *Create an account* with an `@stevens.edu` email (a new account is in no group, so it only sees open sessions). Students in a group see that group's session; everyone else waits.
 - **Simulated students**, from a second terminal, once a session is running: `python pollan.py simulate --users 30`. They follow the host's questions, answer at random times, and show up in the live view like real ones.
 
@@ -101,8 +107,19 @@ This is designed to be easily created with Obsidian.
 | `#frq` | `frq` | type up to 512 characters | never scored |
 | `#range` | `slider` | slide to a whole number from min to max | correct only on the exact value |
 | `#order` | `order` | put the items in order (they arrive shuffled) | correct only for the exact order |
+| `#fib` | `fib` | type a short text into each blank (`___`) of the question | correct only if every blank matches one of its accepted answers (ignoring capitals and extra spaces); no answer lines = not scored |
 
-The tag goes at the very end of the question line and is removed from the prompt. Without a tag, checkbox options mean `#mcq_1` (`#mcq_m` if several are marked) and no options mean `#frq`; `#range` and `#order` always need their tag. A tag that does not match the lines under it (for example `#frq` with checkboxes, or `#range` without three numbers) is an error when you upload, naming the line.
+The tag goes at the very end of the question line and is removed from the prompt. Without a tag, checkbox options mean `#mcq_1` (`#mcq_m` if several are marked) and no options mean `#frq`; `#range`, `#order` and `#fib` always need their tag. A tag that does not match the lines under it (for example `#frq` with checkboxes, or `#range` without three numbers) is an error when you upload, naming the line.
+
+A fill-in-the-blank question marks each blank with three or more underscores and lists what is accepted for each blank, in order, as plain bullets, with `|` between alternatives:
+
+```
+6. A ____ is last in, first out and a ____ is first in, first out. #fib
+	- stack
+	- queue | line
+```
+
+There must be one bullet per blank (or none at all, to collect answers without scoring), and blanks inside a code block count too (`for i in ___(3):`). Students see the blanks numbered and get one box for each.
 
 A prompt can go on over more lines, and can include a fenced code block (```` ``` ```` or `~~~`, shown as code and never as LaTeX), as long as it all comes before the question's options:
 
@@ -151,7 +168,7 @@ Stopping `serve`, or unplugging the machine, ends nothing by itself. The next `s
 | **argon2-cffi** | Password hashing. |
 | **Starlette + uvicorn** | The web app: JSON endpoints plus websockets. |
 | **xlsxwriter** | Writes the Excel export (pure Python, no other dependencies). |
-| **Plain HTML/JS** | A student page and a host page in `pollan/static/`, no build step and no outside libraries (the router has no internet). Light and dark themes follow the device setting. |
+| **Plain HTML/JS** | A student page and a host page in `pollan/static/`, no build step and no outside libraries (the router has no internet). Light and dark themes follow the device setting unless the user picks one. |
 | **Redis** | Live state: the open question, who may answer, the answers themselves, what still needs saving, devices seen, and the events that drive live updates. |
 | **SQLite** | Permanent storage (foreign keys on, WAL mode), including logins. |
 | **pytest + fakeredis** | The test suite. |
@@ -170,14 +187,15 @@ For how the code is organised, how Redis is used, the database schema, the web e
 - **Safe flushing.** Changed entries are taken out of the dirty set before they are read, so an answer that arrives mid-flush is flushed on the next round. If the SQLite write fails, the entries go back in the dirty set. The final flush and crash recovery copy every answer in Redis, not just the dirty ones, in case the dirty set was lost.
 - **A crash doesn't end a session.** A session left running carries on at the next `serve`, rebuilt from SQLite if Redis lost it. `recover` is the way to force-end instead.
 - **The last question has no "next".** Both prototypes agree: `next` on the last question is refused (409), and the host ends the session.
-- **Five question types.** `mcq` (pick one) and `msq` (pick all that apply) have options and a `correct` list; `frq` (free response, up to 512 characters) has no correct answer and is never scored; `slider` stores `[min, max]` as its options and `[value]` as its answer (at most 100 apart); `order` stores its items in the correct order and `correct` as `[0, 1, ...]`. An `mcq`/`msq` with nothing marked is shown but not scored. The type is chosen by the `#tag` in the poll file, so a question labelled "choose one" can still have several right answers.
-- **Question pills.** Every question shows an Obsidian-style pill (`#choose-one`, `#choose-all`, `#free-response`, `#slider`, `#ordering`) on the student and host pages, so it is clear how to answer.
+- **Six question types.** `mcq` (pick one) and `msq` (pick all that apply) have options and a `correct` list; `frq` (free response, up to 512 characters) has no correct answer and is never scored; `fib` (fill in the blank) keeps no options and stores the accepted spellings of each blank in `correct` (`[["stack"], ["queue", "line"]]`, `[]` = not scored), and a student's answer is one text per blank; `slider` stores `[min, max]` as its options and `[value]` as its answer (at most 100 apart); `order` stores its items in the correct order and `correct` as `[0, 1, ...]`. An `mcq`/`msq` with nothing marked is shown but not scored. The type is chosen by the `#tag` in the poll file, so a question labelled "choose one" can still have several right answers.
+- **Question pills.** Every question shows an Obsidian-style pill (`#choose-one`, `#choose-all`, `#free-response`, `#slider`, `#ordering`, `#fill-in-the-blank`) on the student and host pages, so it is clear how to answer.
 - **Accessible inputs.** Sliders have a number box beside them (min on the left, max on the right); order blocks are dragged with a mouse or finger, with up/down buttons as the keyboard and screen-reader route.
 - **Histogram for many choices.** The host sees horizontal bars for up to six answer choices and a column histogram (axes flipped) for more, which is what a slider produces.
 - **Order questions are shuffled at runtime.** When the question opens, the server shuffles the items once (never leaving them solved) and sends each with its stored index; students answer with the list of indexes in their order, which is graded against `[0, 1, ...]`. Everyone sees the same shuffle.
 - **Fingerprints per answer.** Each answer stores a fingerprint, and the report counts them per user, and lists students who used several devices. While the session runs, the host is alerted as soon as one device appears as a second student. A collision means the same fingerprint under two different users, an estimate rather than proof. The student page computes a stand-in from the browser's properties and a canvas rendering (FingerprintJS itself would be vendored locally, since the router has no internet); two students signed in from the same browser therefore collide, which is an easy way to see the report work. Simulated students get a random number from 1 to 100.
 - **Absent means no answers.** Absentees are the group's members with no answers in the session, using the group as it is now. A later membership change would change an old session's absentee list; a roster snapshot is left for later.
 - **Accounts.** Passwords are hashed with argon2, and only a SHA-256 of each login token is stored (a copied database can't be used to sign in). Signing out deletes the token and closes its websockets. Tokens are sent as the websocket's first message, never in a URL, since URLs end up in logs. The seeded demo accounts keep their short `@gmail.com` passwords (`seed` hashes them); registering needs an email in `POLLAN_EMAIL_DOMAIN` and 8 characters or more.
+- **Fill in the blank is graded leniently but exactly.** Capitals and extra spaces don't matter, but spelling does: list every spelling you want to accept (`queue | line`). It is all-or-nothing across the blanks, like the other types, and there is no partial credit.
 - **Kept out for now:** see the TODOs at the end.
 
 ## Disclaimers
@@ -190,6 +208,7 @@ This is a rough demo of the database side, not a finished or secure product.
 - **Can lose about a second of answers.** On a crash or power cut, Redis with AOF `everysec` can lose roughly the last second. Sessions left running are force-ended on the next `serve` or `recover`, not resumed.
 - **Absentees use the current roster.** Changing a group's members changes the absentee list of old sessions.
 - **One host, one machine.** No several hosts at once, and `init`, `close` and `nuke` only manage a Redis server on this machine. Run a single server process: the connected-student count and logout's socket closing are kept in its memory.
+- **Presenter mode is cosmetic.** It hides names on the host's screen only; the host page is still sent them.
 - **Limited content.** No media on questions, LaTeX is rendered by a small built-in renderer (common commands only), and free-response answers are never graded. Slider and order questions are all-or-nothing: no partial credit for being close.
 - **`nuke` is irreversible.** It deletes the SQLite file and all Redis data with no backup. CSVs already in `exports/` are kept.
 - **Tests are not exhaustive.** They use `fakeredis`, so real-Redis behaviour is only covered by the one `init`/`close` test.

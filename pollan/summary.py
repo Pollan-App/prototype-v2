@@ -40,13 +40,18 @@ def session_summary(db, sid):
         kind = qtypes.get(q["type"])
         q["graded"] = kind.graded(q)
         q["n_answered"] = len(given)
-        q["labels"] = q["counts"] = q["good"] = q["responses"] = q["answer_counts"] = None
+        q["labels"] = q["counts"] = q["good"] = q["responses"] = q["answer_counts"] = q["marks"] = None
         bars = kind.tally(q, q["correct"], [a["submission"] for a in given.values()])
-        if bars is None:  # shown as a list of answers, and a word cloud
-            q["responses"] = [(email, a["submission"]) for email, a in sorted(given.items())]
-            q["answer_counts"] = answer_counts(a["submission"] for a in given.values())
-        else:
+        if bars is not None:
             q.update(bars)
+        # Written answers (free response, fill in the blank) are also listed as text, sorted by email, with a
+        # right/wrong mark for each when the question is scored (`marks`); the host page draws all of it.
+        if kind.lists_answers:  # written answers: shown as a list of answers, and a word cloud
+            shown = {email: kind.text(q, a["submission"]) for email, a in sorted(given.items())}
+            q["responses"] = list(shown.items())
+            q["answer_counts"] = answer_counts(shown.values())
+            if q["graded"]:
+                q["marks"] = {email: kind.is_correct(q, a["submission"]) for email, a in given.items()}
 
     students = []
     fp_users = defaultdict(set)

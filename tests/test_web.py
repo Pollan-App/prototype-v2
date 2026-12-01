@@ -157,6 +157,36 @@ def test_upload_list_edit_and_delete_questions(client):
     assert client.get(f"/questions/{qid}", headers=host).status_code == 404
 
 
+def test_create_poll_from_the_builder(client):
+    host, _ = login(client, *HOST)
+    body = {"title": "Built", "questions": [
+        {"prompt": "A ___ is LIFO", "type": "fib", "options": [], "correct": [["stack"]]},
+        {"prompt": "Pick", "type": "mcq", "options": ["a", "b"], "correct": [1]},
+        {"prompt": "Why?", "type": "frq"}]}
+    res = client.post("/polls", headers=host, json=body)
+    assert res.status_code == 201, res.text
+    poll = res.json()
+    assert poll["title"] == "Built" and [q["type"] for q in poll["questions"]] == ["fib", "mcq", "frq"]
+    assert poll["questions"][0]["correct"] == [["stack"]]
+    assert client.post("/polls", headers=host, json=body).status_code == 409  # the title is taken
+    bad = client.post("/polls", headers=host, json={"title": "Bad", "questions": [{"prompt": "no blank", "type": "fib"}]})
+    assert bad.status_code == 422 and "question 1" in bad.json()["error"]
+    assert client.post("/polls", headers=host, json={"title": "", "questions": []}).status_code == 422
+    assert "Built" in {p["title"] for p in client.get("/polls", headers=host).json()}
+    student_headers, _ = student(client, 0)
+    assert client.post("/polls", headers=student_headers, json=body).status_code == 403  # hosts only
+    assert client.post("/polls", json=body).status_code == 401
+
+
+def test_a_fill_in_the_blank_session_over_http(client):
+    host, _ = login(client, *HOST)
+    poll = client.post("/polls", headers=host, json={"title": "Blanks", "questions": [
+        {"prompt": "A ___ is LIFO", "type": "fib", "options": [], "correct": [["stack"]]}]}).json()
+    sid = client.post("/sessions", headers=host, json={"poll_id": poll["poll_id"], "group_name": "CS101"}).json()["session_id"]
+    shown = client.get(f"/sessions/{sid}", headers=host).json()["current_question"]
+    assert shown["type"] == "fib" and shown["blanks"] == 1 and "stack" not in str(shown)  # nothing given away
+
+
 def test_used_questions_are_locked(client):
     host, _ = login(client, *HOST)
     start(client, host)

@@ -268,13 +268,41 @@ function orderList(q, mine) {
   };
 }
 
-const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList };
+// one text box per blank of the prompt (the blanks in the question are numbered to match when there are several)
+// `q` is the question, `mine` the answer already sent (or null) and `changed(ok)` tells the page whether the
+// Submit button should be enabled. Returns the boxes (`node`) and a `read()` that gives what to send.
+function fillBlank(q, mine, changed) {
+  const n = q.blanks || 1;  // how many blanks the server counted in the question
+  const saved = Array.isArray(mine) ? mine : [];
+  const filled = () => boxes.some(b => b.value.trim());
+  const boxes = Array.from({ length: n }, (_, i) => h('input', {
+    type: 'text', maxlength: 128, value: saved[i] || '', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off',
+    spellcheck: 'false', enterkeyhint: i < n - 1 ? 'next' : 'send', style: 'font-size:16px',
+    'aria-label': n > 1 ? `Blank ${i + 1}` : 'Your answer', placeholder: n > 1 ? `Blank ${i + 1}` : 'Type your answer',
+    oninput: () => changed(filled()),  // Submit is on as soon as any one box has text
+    // Enter jumps to the next blank, and sends the answer from the last one
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); boxes[i + 1] ? boxes[i + 1].focus() : submit(); } },
+  }));
+  changed(filled());
+  return {
+    node: h('div', { class: 'stack' },
+      n > 1 ? h('div', { class: 'mute small' }, 'Fill in each blank. The numbers match the blanks in the question.') : '',
+      boxes.map((box, i) => n > 1 ? h('div', { class: 'blank-row' }, h('span', { class: 'blank-n', 'aria-hidden': 'true' }, i + 1), box) : box)),
+    read() {
+      const submission = boxes.map(b => b.value.trim());
+      return submission.some(Boolean) ? { submission } : { error: 'Type an answer first.' };
+    },
+  };
+}
+
+const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList, fib: fillBlank };
 
 // The saved answer in words, for the "Answer sent" screen.
 function answerText(q, mine) {
   if (q.type === 'frq') return mine;
   if (q.type === 'slider') return String(mine[0]);
   if (q.type === 'order') return mine.map(id => q.options[q.ids.indexOf(id)]).join('  →  ');
+  if (q.type === 'fib') return mine.length === 1 ? mine[0] : mine.map((t, i) => `${i + 1}. ${t || '–'}`).join('\n');
   return mine.map(i => q.options[i]).join(', ');
 }
 
@@ -316,7 +344,7 @@ function render() {
   S.input = inputs[q.type](q, S.saved, (ok) => { send.disabled = !ok; });
   show(h('div', { class: 'phone' }, ...head,
     h('div', { class: 'row' }, tagPill(q.type)),
-    h('div', { class: 'prompt' }, ...rich(q.prompt)),
+    h('div', { class: 'prompt' }, ...rich(q.prompt, { blanks: q.type === 'fib' })),
     S.input.node, send,
     h('div', { id: 'status', class: 'status', role: 'status' })));
 }

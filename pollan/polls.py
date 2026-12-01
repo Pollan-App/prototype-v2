@@ -4,7 +4,11 @@ import json
 from . import qtypes
 from .db import now
 from .errors import Conflict, Invalid, NotFound, PollanError
-from .parser import ParseError, parse_markdown
+from .parser import ParsedQuestion, ParseError, parse_markdown
+
+MAX_TITLE = 200
+MAX_QUESTIONS = 200
+MAX_PROMPT = 10_000
 
 
 def default_creator(db):
@@ -20,11 +24,62 @@ def upload_poll(db, text, creator_email):
         title, questions = parse_markdown(text)
     except ParseError as e:
         raise Invalid(str(e)) from None
+    return _save_poll(db, title, questions, creator_email)
+
+
+def create_poll(db, title, questions, creator_email):
+    """Save a poll made in the poll builder: a title and a list of {"prompt", "type", "options", "correct"}
+    (the shape `list_questions` returns). Each question is checked by its type, like an edited one. `correct`
+    may be left out where it follows from the rest (not scored, or an order question's own order).
+    Returns the poll_id."""
+    # The title: required, with runs of spaces squeezed to one so "A  B" and "A B" are the same poll
+    if not isinstance(title, str) or not title.strip():
+        raise Invalid("a poll needs a title")
+    title = " ".join(title.split())
+    if len(title) > MAX_TITLE:
+        raise Invalid(f"the title is too long (at most {MAX_TITLE} characters)")
+    if not isinstance(questions, list) or not questions:
+        raise Invalid("a poll needs at least one question")
+    if len(questions) > MAX_QUESTIONS:
+        raise Invalid(f"a poll can have at most {MAX_QUESTIONS} questions")
+    # Check every question first (numbering them from 1), so a mistake in the last one saves nothing at all
+    return _save_poll(db, title, [_checked(i, q) for i, q in enumerate(questions, 1)], creator_email)
+
+
+def _checked(position, raw):
+    """One question of `create_poll` as a ParsedQuestion, or Invalid naming its number."""
+    def bad(why):
+        return Invalid(f"question {position}: {why}")
+    if not isinstance(raw, dict):
+        raise bad("expected an object with a prompt, type, options and correct")
+    prompt, kind_name = raw.get("prompt"), raw.get("type")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise bad("the prompt cannot be empty")
+    if len(prompt) > MAX_PROMPT:
+        raise bad(f"the prompt is too long (at most {MAX_PROMPT} characters)")
+    if kind_name not in qtypes.TYPES:
+        raise bad(f"type must be one of {', '.join(qtypes.TYPES)}")
+    kind = qtypes.get(kind_name)
+    options = raw.get("options") or []
+    # a client may leave `correct` out when it follows from the rest (free response, order, "not scored")
+    correct = raw["correct"] if "correct" in raw else kind.default_correct(options)
+    options, correct = kind.tidy(options, correct)  # trim the spaces around texts
+    prompt = prompt.strip()
+    try:
+        kind.check(options, correct, prompt)  # the type's own rules, the same ones an edited question must pass
+    except Invalid as e:
+        raise bad(str(e)) from None
+    return ParsedQuestion(position, prompt, kind_name, options, correct)
+
+
+def _save_poll(db, title, questions, creator_email):
+    """Insert a poll and its ParsedQuestions. Returns the poll_id."""
+    # Both ways of making a poll (a markdown upload and the builder) end up here
     if db.execute("SELECT 1 FROM polls WHERE title = ?", (title,)).fetchone():
         raise Conflict(f"a poll titled {title!r} already exists")
     if not db.execute("SELECT 1 FROM users WHERE email = ?", (creator_email,)).fetchone():
         raise PollanError(f"unknown creator {creator_email!r}")
-    with db:
+    with db:  # one transaction: the poll and all its questions are saved together or not at all
         poll_id = db.execute(
             "INSERT INTO polls (title, created_at, creator_email) VALUES (?, ?, ?)",
             (title, now(), creator_email),
@@ -98,9 +153,9 @@ def update_question(db, qid, changes):
         raise Invalid("a question prompt cannot be empty")
     if merged["type"] not in qtypes.TYPES:
         raise Invalid(f"type must be one of {', '.join(qtypes.TYPES)}")
-    if merged["type"] == "frq" and "options" not in changes:
-        merged["options"] = []
-    qtypes.get(merged["type"]).check(merged["options"], merged["correct"])
+    if merged["type"] in ("frq", "fib") and "options" not in changes:
+        merged["options"] = []  # these types keep nothing in `options`
+    qtypes.get(merged["type"]).check(merged["options"], merged["correct"], merged["prompt"])
     with db:
         db.execute("UPDATE questions SET prompt = ?, type = ?, answers = ?, correct = ? WHERE question_id = ?",
                    (merged["prompt"].strip(), merged["type"], json.dumps(merged["options"] or []),

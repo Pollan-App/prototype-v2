@@ -15,7 +15,7 @@ CLOSED = "closed"
 INVALID = "invalid"
 BLOCKED = "device_blocked"
 
-LATEST_RESPONSES = 50  # free-response answers the host's live view lists (the word cloud counts every answer)
+LATEST_RESPONSES = 500  # written answers the host's live view lists, newest first (the word cloud counts every answer)
 
 
 def _may_answer(r, sid, state, email):
@@ -141,7 +141,8 @@ def live_stats(db, r, sid, connected=()):
     """Live numbers for the open question, straight from Redis. None if there is no open question.
 
     `roster` lists who may answer (the group, or for an open session whoever answered or is connected) and
-    whether each has answered.
+    whether each has answered. A question that has bars gets `labels`/`counts`/`good`; one answered in words
+    (free response, fill in the blank) gets `responses`, `answer_counts` and, if it is scored, `marks`.
     """
     state = r.hgetall(keys.state(sid))
     if not state or not state.get("current_question_id"):
@@ -154,14 +155,23 @@ def live_stats(db, r, sid, connected=()):
     roster = sorted(({"email": e, "name": names.get(e, e), "answered": e in answers} for e in people),
                     key=lambda p: (p["name"].lower(), p["email"]))
     out = {"question": question, "total_responses": len(answers), "roster_size": len(roster), "roster": roster,
-           "correct": correct, "labels": None, "counts": None, "good": None, "responses": None, "answer_counts": None}
-    bars = qtypes.get(question["type"]).tally(question, correct, [a["s"] for a in answers.values()])
+           "correct": correct, "labels": None, "counts": None, "good": None, "responses": None, "answer_counts": None,
+           "marks": None}
+    kind = qtypes.get(question["type"])
+    # Types with options (and fill in the blank when scored) get bars: labels + counts
+    bars = kind.tally(question, correct, [a["s"] for a in answers.values()])
     if bars is not None:
         out.update(bars)
-    else:  # free response: the latest answers and a word count instead of bars
+    if kind.lists_answers:  # written answers: the newest ones as a list, and how often each was given
+        full = {**question, "correct": correct}  # the student's copy of the question has no `correct`, so add it back
         newest = sorted(answers.items(), key=lambda kv: kv[1]["ts"], reverse=True)
-        out["responses"] = [[email, a["s"]] for email, a in newest[:LATEST_RESPONSES]]
-        out["answer_counts"] = answer_counts(a["s"] for a in answers.values())
+        shown = {email: kind.text(full, a["s"]) for email, a in answers.items()}
+        out["responses"] = [[email, shown[email]] for email, _ in newest[:LATEST_RESPONSES]]
+        out["answer_counts"] = answer_counts(shown.values())
+        # for a scored question: email -> whether that answer is right. The host page only shows these ticks
+        # after "Show answer" is pressed, so they can stay hidden while the screen is projected.
+        if kind.graded(full):
+            out["marks"] = {email: kind.is_correct(full, a["s"]) for email, a in answers.items()}
     return out
 
 

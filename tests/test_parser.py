@@ -89,3 +89,46 @@ def test_code_blocks_are_kept_as_written():
     _, qs = parse_markdown(text)
     assert qs[0].prompt == "Trace it\n```python\nfor i in range(3):\n    print(i)  # 1. not a question\n\n```"
     assert qs[0].type == "frq" and len(qs) == 2
+
+
+# --- fill in the blank ---------------------------------------------------------------------
+
+FIB = "# T\n1. A ____ is LIFO and a ___ is FIFO. #fib\n\t- stack\n\t- queue | line\n"
+
+
+def test_fill_in_the_blank():
+    _, qs = parse_markdown(FIB)
+    q = qs[0]
+    assert q.type == "fib" and q.options == []
+    assert q.correct == [["stack"], ["queue", "line"]]  # one list of accepted spellings per blank
+    assert q.prompt == "A ____ is LIFO and a ___ is FIFO."  # the tag is gone, the blanks stay
+
+
+def test_fill_in_the_blank_without_answers_is_not_scored():
+    _, qs = parse_markdown("# T\n1. Name a data structure: ____ #fib\n2. Next\n")
+    assert qs[0].type == "fib" and qs[0].correct == [] and qs[1].type == "frq"
+
+
+def test_fill_in_the_blank_answers_can_be_numbers_and_stay_with_their_question():
+    _, qs = parse_markdown("# T\n1. 6 x 7 = ___ #fib\n\t- 42\n2. Next #range\n\t- 0\n\t- 5\n\t- 2\n")
+    assert qs[0].correct == [["42"]] and qs[1].type == "slider" and qs[1].options == [0, 5]
+
+
+def test_fill_in_the_blank_blanks_may_sit_in_a_code_block():
+    text = "# T\n1. Complete it #fib\n\t```python\n\tfor i in ___(3):\n\t    print(i)\n\t```\n\t- range\n"
+    _, qs = parse_markdown(text)
+    assert qs[0].prompt.count("___") == 1 and qs[0].correct == [["range"]]
+
+
+@pytest.mark.parametrize("text, message", [
+    ("# T\n1. No blank here #fib\n", "line 2: a #fib question needs at least one blank"),
+    ("# T\n1. Only __ two underscores #fib\n", "needs at least one blank"),
+    ("# T\n1. One ___ blank #fib\n\t- a\n\t- b\n", "1 blank but 2 answer lines"),
+    ("# T\n1. Two ___ and ___ #fib\n\t- a\n", "2 blanks but 1 answer line"),
+    ("# T\n1. One ___ #fib\n\t- [x] a\n", "cannot have options"),
+    ("# T\n1. One ___ #fib\n\t- |\n", "needs some text"),
+    ("# T\n1. One ___ #fib\n\t- a\n\tstray text\n", "after its options"),
+])
+def test_fill_in_the_blank_errors(text, message):
+    with pytest.raises(ParseError, match=message):
+        parse_markdown(text)

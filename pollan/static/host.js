@@ -1,11 +1,46 @@
 const auth = makeAuth('pollan.host', 'host');
 const app = $('#app');
 let ws = null, openSid = null, reveal = false, blocked = [];
+// `redraw` is how presenter mode (and anything else that changes how the page looks) re-draws the current view
+// without asking the server again. null means the view on screen has nothing to redraw.
+let redraw = null;  // draws the view on screen again (set by the live view and the summary: the ones presenter mode applies to)
+
+// Presenter mode: nothing on screen says who answered or who has not. Names, the roster, shared-device warnings
+// and attendance are left out, bars show percentages, and the type is bigger. It is kept for this tab.
+// (It only changes what is drawn: the page is still sent the names, as it is the host's.)
+let presenter = false;
+try { presenter = sessionStorage.getItem('pollan.presenter') === '1'; } catch { /* not remembered */ }
+// Turn presenter mode on or off and redraw straight away.
+function setPresenter(on) {
+  presenter = on;
+  try { sessionStorage.setItem('pollan.presenter', on ? '1' : ''); } catch { /* not remembered */ }
+  if (redraw) redraw();
+}
+// The button that toggles presenter mode (shown on the live view and on the results page)
+const presenterButton = () => h('button', { class: 'btn', 'aria-pressed': String(presenter), title: 'Hide every name and show percentages (P)', onclick: () => setPresenter(!presenter) },
+  presenter ? 'Exit presenter mode' : 'Presenter mode');
+// Keyboard shortcuts: P toggles presenter mode, Esc leaves it. Ignored while typing in a field.
+document.addEventListener('keydown', (e) => {
+  if (!redraw || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input, textarea, select'))) return;
+  if (e.key === 'Escape' && presenter) setPresenter(false);
+  else if ((e.key === 'p' || e.key === 'P') && !(e.target.closest && e.target.closest('button, a'))) setPresenter(!presenter);
+});
+
+// How written answers are shown: as a word cloud, as a list, or both (kept in this browser).
+let answersView = 'both';
+try { answersView = localStorage.getItem('pollan.answersView') || 'both'; } catch { /* default */ }
 
 $('#logout').onclick = () => auth.logout();
 
 function closeSocket() { if (ws) { ws.onclose = null; ws.close(); ws = null; } openSid = null; }
-function show(...nodes) { app.replaceChildren(...nodes); }
+// Draw the page. A list of answers that has been scrolled keeps its place when the next update redraws it.
+function show(...nodes) {
+  const old = app.querySelector('.ans');
+  const top = old ? old.scrollTop : 0;
+  app.replaceChildren(...nodes);
+  const fresh = app.querySelector('.ans');
+  if (fresh && top) fresh.scrollTop = top;
+}
 const groupLabel = (g) => g || 'Open to everyone';
 
 // the header pill: is anything running?
@@ -38,18 +73,24 @@ function exportButtons(sid) {
 // ---- results, shared by the live view and the summary ----
 
 // Few answer choices: horizontal bars. Many (a slider, a long list): a histogram with the axes flipped.
-function chart(labels, counts, good, scale) {
+// With { percent: true } (presenter mode) a bar is that share of the `total` people who answered.
+// Bars (or a histogram when there are more than 6 labels). `good` lists the correct bars (drawn green).
+// `scale` is what a full-width bar stands for; `quiet` leaves out the "correct" text after a green label.
+function chart(labels, counts, good, scale, { percent = false, total = 0, quiet = false } = {}) {
   const biggest = Math.max(1, ...counts);
+  const pct = (n) => (total ? Math.round(n / total * 100) : 0);
   if (labels.length > 6) {
     const step = Math.ceil(labels.length / 12);  // thin out the labels so they stay readable
-    return h('div', { class: 'hist' }, labels.map((label, i) => h('div', { class: 'hist-col', title: `${label}: ${counts[i]}` },
-      h('div', { class: 'hist-count' }, counts[i] || ''),
+    const wide = percent && labels.length <= 20;
+    return h('div', { class: 'hist' }, labels.map((label, i) => h('div', { class: 'hist-col', title: `${label}: ${counts[i]}` + (percent ? ` (${pct(counts[i])}%)` : '') },
+      h('div', { class: 'hist-count' }, counts[i] ? (wide ? pct(counts[i]) + '%' : counts[i]) : ''),
       h('div', { class: 'hist-bar-wrap' }, h('div', { class: 'hist-bar' + (good.includes(i) ? ' good' : ''), style: `height:${counts[i] / biggest * 100}%` })),
       h('div', { class: 'hist-label' }, i % step === 0 ? label : ''))));
   }
-  const top = scale || biggest;
-  return h('div', { class: 'bars' }, labels.map((label, i) => h('div', { class: 'bar' + (good.includes(i) ? ' good' : '') },
-    h('div', { class: 'l' }, h('span', {}, label), h('span', {}, counts[i])),
+  const top = percent ? Math.max(1, total) : (scale || biggest);
+  return h('div', { class: 'bars' }, labels.map((label, i) => h('div', { class: 'bar' + (good.includes(i) ? ' good' + (quiet ? ' quiet' : '') : '') },
+    h('div', { class: 'l' }, h('span', {}, label),
+      h('span', { class: 'val' }, percent ? [h('b', {}, pct(counts[i]) + '%'), h('small', {}, ` ${counts[i]}`)] : counts[i])),
     h('div', { class: 't' }, h('div', { class: 'f', style: `width:${counts[i] / top * 100}%` })))));
 }
 
@@ -62,7 +103,7 @@ function wordCloud(counts) {
   return h('div', { class: 'cloud', 'aria-label': 'Word cloud' }, answers.map(([text, n]) => {
     const chars = [...text], shown = chars.length > 60 ? chars.slice(0, 57).join('') + '…' : text;
     const size = (16 + n / most * 34) * Math.min(1, 14 / Math.max(14, [...shown].length) + 0.35);
-    return h('span', { title: `${text}: ${n}`, style: `font-size:${Math.max(15, size)}px;color:var(--w${wordColor(text)})` }, shown);
+    return h('span', { title: `${text}: ${n}`, style: `font-size:calc(${Math.max(15, size)}px * var(--cloud-scale, 1));color:var(--w${wordColor(text)})` }, shown);
   }));
 }
 
@@ -80,9 +121,36 @@ function orderAnswer(q) {
   return h('div', { class: 'order-answer' }, h('b', {}, 'Correct order'), h('ol', {}, items.map(item => h('li', {}, ...rich(item)))));
 }
 
-function responseList(responses, names = {}) {
+// Written answers. Each shows who gave it, unless `anonymous`; with `marks` and `showMarks` a tick or cross says if it is right.
+function responseList(responses, names = {}, { anonymous = false, marks = null, showMarks = false, tall = false } = {}) {
   if (!responses.length) return h('p', { class: 'mute' }, 'Answers will appear here.');
-  return h('div', { class: 'ans' }, responses.map(([email, text]) => h('div', {}, ...rich(text), h('small', {}, names[email] || shortName(email)))));
+  return h('div', { class: 'ans' + (anonymous ? ' big' : '') + (tall ? ' tall' : ''), tabindex: 0, 'aria-label': 'Answers' }, responses.map(([email, text]) => h('div', {},
+    showMarks && marks && email in marks ? h('span', { class: 'mark ' + (marks[email] ? 'right' : 'wrong'), title: marks[email] ? 'Correct' : 'Not correct' }, marks[email] ? '✓' : '✗') : '',
+    ...rich(text), anonymous ? '' : h('small', {}, names[email] || shortName(email)))));
+}
+
+// Free response and fill in the blank: a word cloud, a list, or both, as the host chooses.
+// `d` has answer_counts, responses and (when scored) marks.
+function writtenAnswers(d, names, { showMarks = false, anonymous = false } = {}) {
+  const holder = h('div', {});
+  const draw = () => {
+    const pick = (v) => { answersView = v; try { localStorage.setItem('pollan.answersView', v); } catch { /* default */ } draw(); };
+    holder.replaceChildren(
+      h('div', { class: 'answers-head' }, h('h2', { style: 'margin:0' }, 'Answers'),
+        segmented([['cloud', 'Word cloud'], ['list', 'List'], ['both', 'Both']], answersView, pick, 'Show answers as')),
+      answersView === 'list' ? '' : wordCloud(d.answer_counts),
+      answersView === 'cloud' ? '' : responseList(d.responses || [], names, { anonymous, marks: d.marks, showMarks, tall: answersView === 'list' }));
+  };
+  draw();
+  return holder;
+}
+
+// Fill in the blank: what each blank accepts.
+function acceptedAnswers(correct) {
+  const blanks = correct || [];
+  if (!blanks.length) return '';
+  return h('div', { class: 'order-answer' }, h('b', {}, 'Accepted answers'),
+    h('ol', {}, blanks.map(list => h('li', {}, list.join('  ·  ')))));
 }
 
 // ---- run: start a session, or continue one ----
@@ -152,39 +220,48 @@ function liveSession(sid) {
 }
 
 function renderLive(v) {
+  redraw = () => renderLive(v);
+  document.body.classList.toggle('presenting', presenter);
   const s = v.session, q = v.question;
   const names = Object.fromEntries((v.roster || []).map(p => [p.email, p.name]));
   const nameOf = (e) => names[e] || shortName(e);
   const flags = [];
-  if (v.shared_devices.length) {
+  // Warnings name students, so presenter mode shows none of them (they are still in the Results tab afterwards)
+  if (presenter) { /* nothing */ } else if (v.shared_devices.length) {
     flags.push(h('div', { class: 'flag', role: 'alert' }, h('b', {}, 'Shared device detected'),
       v.shared_devices.map(d => d.emails.map(nameOf).join(' and ')).join('; '),
       ' answered from the same device. Review before exporting attendance.'));
   }
-  if (blocked.length) {
+  if (!presenter && blocked.length) {
     flags.push(h('div', { class: 'flag', role: 'alert' }, h('b', {}, 'Device blocked'),
       blocked.map(a => `${nameOf(a.email)} tried to join from ${a.also_seen_as.map(nameOf).join(' and ')}’s device`).join('; '), '.'));
   }
   if (!q) {
     return show(...flags, h('div', { class: 'card' }, h('div', { class: 'row split' }, h('span', { class: 'pill live' }, 'Live'), h('span', { class: 'mute' }, s.title)),
-      h('p', { class: 'mute' }, 'Moving to the next question…')));
+      h('p', { class: 'mute' }, 'Moving to the next question…'), h('div', {}, presenterButton())));
   }
   const last = q.position === q.total;
   const good = reveal ? (v.good || []) : [];
+  // In presenter mode bars show percentages of the people who answered instead of counts
+  const shares = { percent: presenter, total: v.total_responses };
   let results;
-  if (q.type === 'order') results = [chart(v.labels, v.counts, []), reveal ? orderAnswer(q) : ''];
-  else if (v.counts) results = chart(v.labels, v.counts, good);
-  else results = h('div', {}, wordCloud(v.answer_counts), h('h2', {}, 'Latest answers'), responseList(v.responses, names));
+  if (q.type === 'order') results = [chart(v.labels, v.counts, [], undefined, shares), reveal ? orderAnswer(q) : ''];
+  else if (v.responses) {  // written answers (free response, fill in the blank); a scored one also has bars
+    results = [v.counts ? chart(v.labels, v.counts, good, undefined, { ...shares, quiet: true }) : '',
+      reveal ? acceptedAnswers(v.correct) : '',
+      writtenAnswers(v, names, { showMarks: reveal, anonymous: presenter })];
+  } else results = chart(v.labels, v.counts, good, undefined, shares);
   const hasAnswer = v.counts && (v.good || []).length;
   const main = h('div', { class: 'card' },
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('span', { class: 'pill live' }, 'Live'), tagPill(q.type)),
       h('span', { class: 'mute' }, `Question ${q.position} of ${q.total} · ${s.title} · ${groupLabel(s.group_name)}`)),
-    h('div', { class: 'prompt host-prompt' }, ...rich(q.prompt)),
+    h('div', { class: 'prompt host-prompt' }, ...rich(q.prompt, { blanks: q.type === 'fib' })),
     results,
     h('div', { class: 'row split footer-row' },
       h('div', {}, h('b', {}, `${v.total_responses} of ${v.roster_size} answered`),
         h('div', { class: 'mute small' }, `${v.connected_students} connected`)),
       h('div', { class: 'row' },
+        presenterButton(),
         hasAnswer ? h('button', { class: 'btn', 'aria-pressed': String(reveal), onclick: () => { reveal = !reveal; renderLive(v); } }, reveal ? 'Hide answer' : 'Show answer') : '',
         h('button', { class: last ? 'btn danger' : 'btn', onclick: () => stop(s.session_id) }, 'End session'),
         last ? '' : h('button', { class: 'btn pri', onclick: () => next(s.session_id) }, 'Next question'))));
@@ -193,7 +270,8 @@ function renderLive(v) {
     v.roster.length ? h('ul', { class: 'who' }, v.roster.map(p => h('li', {},
       h('span', {}, p.name, flagged.has(p.email) ? ' ⚠' : ''), h('span', { class: p.answered ? 'yes' : 'no' }, p.answered ? 'Answered' : 'Waiting'))))
       : h('p', { class: 'mute' }, s.group_name ? 'Nobody in this group.' : 'Students appear here as they join.'));
-  show(...flags, h('div', { class: 'grid' }, main, who));
+  // Presenter mode drops the "Who answered" card (the roster) and shows only the question and its results
+  show(...flags, presenter ? main : h('div', { class: 'grid' }, main, who));
 }
 
 // ---- polls: upload a markdown file, see what it became ----
@@ -216,59 +294,90 @@ const EXAMPLE = `# Week 9: Concurrency check-in
 \t1. $O(1)$
 \t2. $O(\\log n)$
 \t3. $O(n)$
+6. A ____ is last in, first out and a ____ is first in, first out. #fib
+\t- stack
+\t- queue | line
 `;
-let draft = EXAMPLE;
+let mdDraft = EXAMPLE;
+let pollMode = 'build';  // which half of the Polls tab: 'build' (the poll builder) or 'upload' (Markdown)
 
 function questionList(questions) {
   return h('ol', { class: 'preview' }, questions.map(q => h('li', {},
-    h('b', {}, ...rich(q.prompt)), h('br'),
+    h('b', {}, ...rich(q.prompt, { blanks: q.type === 'fib' })), h('br'),
     h('span', { class: 'mute' }, TYPE_NAMES[q.type] || q.type,
       q.type === 'mcq' || q.type === 'msq' ? ` · ${q.options.length} options` : '',
       q.type === 'slider' ? ` · ${q.options[0]} to ${q.options[1]}, answer ${q.correct[0]}` : '',
       q.type === 'order' ? ` · ${q.options.length} items` : '',
+      q.type === 'fib' ? ` · ${blankCount(q.prompt)} blank${blankCount(q.prompt) === 1 ? '' : 's'}` +
+        (q.correct.length ? ` · accepts: ${q.correct.map(l => l.join(' / ')).join('; ')}` : ' · not scored') : '',
       (q.type === 'mcq' || q.type === 'msq') && q.correct.length ? ' · correct: ' : '',
       (q.type === 'mcq' || q.type === 'msq') ? q.correct.map(i => q.options[i]).join(', ') : '',
       (q.type === 'mcq' || q.type === 'msq') && !q.correct.length ? ' · not scored' : ''))));
 }
 
+// The Polls tab: a switch between the poll builder and the Markdown upload, then the saved polls and a preview.
 async function pollsTab() {
   closeSocket();
   refreshRunning();
   const polls = await auth.api('/polls');
+  const preview = h('div', {}, h('p', { class: 'mute' }, 'Click a saved poll to see its questions.'));
+  const previewCard = h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'Preview'), preview);
+  const editCopy = (title, qs) => { loadIntoBuilder(`${title} (copy)`, qs); pollMode = 'build'; pollsTab(); };
+  let list = pollTable(polls, preview, editCopy);
+  const refreshList = async () => list.replaceWith(list = pollTable(await auth.api('/polls'), preview, editCopy));
+  const switcher = h('div', { style: 'margin-bottom:16px' },
+    segmented([['build', 'Build in the app'], ['upload', 'Upload Markdown']], pollMode, (v) => { pollMode = v; pollsTab(); }, 'How to make a poll'));
+
+  if (pollMode === 'build') {
+    const saved = h('div', {});
+    const builder = pollBuilder({
+      onSaved: (p) => {
+        saved.replaceChildren(h('div', { class: 'ok', style: 'margin-bottom:16px' }, h('b', {}, `Saved “${p.title}”: ${p.questions.length} question${p.questions.length === 1 ? '' : 's'}. `),
+          h('a', { href: '#/run' }, 'Start a session with it'), '.'));
+        saved.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        refreshList();
+      },
+    });
+    return show(switcher, saved, builder, list, previewCard);
+  }
+
   const box = h('textarea', { class: 'code', 'aria-label': 'Markdown poll', spellcheck: 'false' });
-  box.value = draft;
-  box.oninput = () => { draft = box.value; };
-  const preview = h('div', {}, h('p', { class: 'mute' }, 'Your parsed questions will appear here. The tag at the end of a question picks its type: ',
-    Object.entries({ mcq_1: 'choose one', mcq_m: 'choose all', frq: 'free response', range: 'slider', order: 'ordering' })
-      .map(([t, n], i) => [i ? ', ' : '', h('code', {}, '#' + t), ` (${n})`]), '.'));
+  box.value = mdDraft;
+  box.oninput = () => { mdDraft = box.value; };
+  const hint = h('p', { class: 'mute' }, 'Your parsed questions will appear here. The tag at the end of a question picks its type: ',
+    Object.entries({ mcq_1: 'choose one', mcq_m: 'choose all', frq: 'free response', range: 'slider', order: 'ordering', fib: 'fill in the blank' })
+      .map(([t, n], i) => [i ? ', ' : '', h('code', {}, '#' + t), ` (${n})`]), '.');
+  preview.replaceChildren(hint);
   const save = async () => {
     try {
       const p = await auth.api('/questions', { method: 'POST', body: { markdown: box.value } });
       preview.replaceChildren(h('div', { class: 'ok' }, h('b', {}, `Saved “${p.title}”: ${p.questions.length} questions`)), questionList(p.questions));
-      list.replaceWith(list = pollTable(await auth.api('/polls'), preview));
+      refreshList();
     } catch (e) {
       preview.replaceChildren(h('div', { class: 'err', role: 'alert' }, h('b', {}, 'Couldn’t save this poll.'), h('br'), e.message));
     }
   };
-  let list = pollTable(polls, preview);
-  show(h('div', { class: 'grid halves' },
+  show(switcher, h('div', { class: 'grid halves' },
     h('div', { class: 'card' }, h('h2', {}, 'Upload a Markdown poll'),
       h('p', { class: 'mute', style: 'margin-top:0' }, 'Edit the poll below (or paste one from Obsidian), then check and save it. The first heading is the poll’s name.'),
       box, h('div', { class: 'row', style: 'margin-top:12px' },
         h('button', { class: 'btn pri', onclick: save }, 'Check and save'),
-        h('button', { class: 'btn', onclick: () => { draft = box.value = EXAMPLE; } }, 'Reset example'))),
+        h('button', { class: 'btn', onclick: () => { mdDraft = box.value = EXAMPLE; } }, 'Reset example'))),
     h('div', { class: 'card' }, h('h2', {}, 'Preview'), preview)),
     list);
 }
 
-function pollTable(polls, preview) {
+// The list of saved polls. Clicking one shows its questions in `preview`, with a button that copies it into the
+// builder (onCopy) because a saved poll can't be edited in place.
+function pollTable(polls, preview, onCopy) {
   return h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'Saved polls'),
     polls.length ? h('div', { class: 'scroll' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Poll'), h('th', {}, 'Questions'))),
       h('tbody', {}, polls.map(p => h('tr', {
         class: 'click', tabindex: 0, onclick: async () => {
           const qs = await auth.api('/questions?poll_id=' + p.poll_id);
-          preview.replaceChildren(h('div', { class: 'ok' }, h('b', {}, p.title)), questionList(qs));
+          preview.replaceChildren(h('div', { class: 'ok' }, h('b', {}, p.title)), questionList(qs),
+            h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn small', onclick: () => onCopy(p.title, qs) }, 'Edit a copy in the builder')));
           preview.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         },
       }, h('td', {}, p.title), h('td', {}, p.questions))))))
@@ -312,15 +421,34 @@ async function summaryView(sid) {
   closeSocket();
   refreshRunning();
   const s = await auth.api(`/sessions/${sid}/summary`);
+  renderSummary(sid, s);
+}
+
+// Draw a session's results from the summary `s`. In presenter mode the names, attendance, device report and
+// student table are left out and bars show percentages.
+function renderSummary(sid, s) {
+  redraw = () => renderSummary(sid, s);
+  document.body.classList.toggle('presenting', presenter);
   const sess = s.session;
-  const names = Object.fromEntries(s.students.map(st => [st.email, st.name]));
-  const questions = s.questions.map(q => h('div', { class: 'card' },
-    h('div', { class: 'row split' }, h('div', { class: 'row' }, h('b', {}, `Q${q.position}`), tagPill(q.type)), h('span', { class: 'mute' }, `${q.n_answered} answers`)),
-    h('div', { class: 'prompt', style: 'margin:10px 0 0' }, ...rich(q.prompt)),
-    q.type === 'order' ? [chart(q.labels, q.counts, [], Math.max(1, q.n_answered)), orderAnswer(q)] :
-    q.counts ? [chart(q.labels, q.counts, q.graded ? q.good : [], Math.max(1, q.n_answered)),
-      !q.graded ? h('p', { class: 'mute' }, 'No correct answer marked: not scored.') : '']
-      : [wordCloud(q.answer_counts), responseList(q.responses, names)]));
+  const names = presenter ? {} : Object.fromEntries(s.students.map(st => [st.email, st.name]));
+  const questions = s.questions.map(q => {
+    const shares = { percent: presenter, total: q.n_answered };
+    return h('div', { class: 'card' },
+      h('div', { class: 'row split' }, h('div', { class: 'row' }, h('b', {}, `Q${q.position}`), tagPill(q.type)), h('span', { class: 'mute' }, `${q.n_answered} answers`)),
+      h('div', { class: 'prompt' + (presenter ? ' host-prompt' : ''), style: 'margin:10px 0 0' }, ...rich(q.prompt, { blanks: q.type === 'fib' })),
+      q.type === 'order' ? [chart(q.labels, q.counts, [], Math.max(1, q.n_answered), shares), orderAnswer(q)]
+        : q.responses ? [q.counts ? chart(q.labels, q.counts, q.graded ? q.good : [], Math.max(1, q.n_answered), { ...shares, quiet: true }) : '',
+          q.type === 'fib' ? acceptedAnswers(q.correct) : '',
+          writtenAnswers(q, names, { showMarks: true, anonymous: presenter }),
+          !q.graded && q.type === 'fib' ? h('p', { class: 'mute' }, 'No accepted answers given: not scored.') : '']
+          : [chart(q.labels, q.counts, q.graded ? q.good : [], Math.max(1, q.n_answered), shares),
+            !q.graded ? h('p', { class: 'mute' }, 'No correct answer marked: not scored.') : '']);
+  });
+  const toggle = h('div', { class: 'row', style: 'margin-top:12px' }, presenterButton(),
+    presenter ? h('span', { class: 'presenter-note' }, 'Names, attendance and device reports are hidden. Press Esc to exit.') : '');
+  if (presenter) {
+    return show(h('div', { class: 'card' }, h('h1', {}, sess.title), h('p', { class: 'mute', style: 'margin:0' }, groupLabel(sess.group_name), ` · ${s.present} took part`), toggle), ...questions);
+  }
   const collisions = Object.entries(s.collisions), multi = Object.entries(s.multiple_devices);
   const sharedEmails = new Set(collisions.flatMap(([, users]) => users));
   const students = h('div', { class: 'scroll' }, h('table', {},
@@ -328,6 +456,7 @@ async function summaryView(sid) {
     h('tbody', {}, s.students.map(st => h('tr', { class: st.answered ? '' : 'mute' },
       h('td', {}, st.name), h('td', {}, st.email), h('td', {}, st.score), h('td', {}, `${st.answered} of ${s.questions.length}`),
       h('td', { class: sharedEmails.has(st.email) ? 'warn' : '' }, sharedEmails.has(st.email) ? 'Shared device' : (st.email in s.multiple_devices ? 'Several devices' : '–')))))));
+  const allNames = Object.fromEntries(s.students.map(st => [st.email, st.name]));
   show(
     h('div', { class: 'card' },
       h('div', { class: 'row split' }, h('span', { class: 'pill' + (sess.status === 'running' ? ' live' : '') }, sess.status === 'running' ? 'Still running' : 'Session ended'),
@@ -339,10 +468,10 @@ async function summaryView(sid) {
       exportButtons(sid),
       h('div', { class: 'row', style: 'margin-top:12px' },
         sess.status === 'running' ? h('a', { class: 'btn', href: '#/run/' + sid }, 'Back to the live view') : h('a', { class: 'btn', href: '#/run' }, 'Start new session'),
-        h('a', { class: 'btn', href: '#/results' }, 'All sessions'))),
+        h('a', { class: 'btn', href: '#/results' }, 'All sessions'), presenterButton())),
     (collisions.length || multi.length) ? h('div', { class: 'flag', style: 'margin-top:16px', role: 'alert' }, h('b', {}, 'Device report'),
-      collisions.map(([f, users]) => h('div', {}, `${users.map(e => names[e] || e).join(' and ')} answered from the same device (${f}).`)),
-      multi.map(([e, fps]) => h('div', {}, `${names[e] || e} answered from ${fps.length} devices.`)),
+      collisions.map(([f, users]) => h('div', {}, `${users.map(e => allNames[e] || e).join(' and ')} answered from the same device (${f}).`)),
+      multi.map(([e, fps]) => h('div', {}, `${allNames[e] || e} answered from ${fps.length} devices.`)),
       h('div', { class: 'small' }, 'A device check is an estimate, not proof.')) : '',
     ...questions,
     h('div', { class: 'card' }, h('h2', {}, 'Students'), s.students.length ? students : h('p', { class: 'mute' }, 'Nobody answered.')));
@@ -351,6 +480,8 @@ async function summaryView(sid) {
 // ---- routing ----
 
 function route() {
+  redraw = null;  // the view draws itself again only if it supports presenter mode
+  document.body.classList.remove('presenting');
   const [, tab = 'run', id] = location.hash.match(/^#\/(\w+)(?:\/(\d+))?/) || [];
   document.querySelectorAll('[data-tab]').forEach(a => a.toggleAttribute('aria-current', false));
   const link = $(`[data-tab="${tab}"]`);

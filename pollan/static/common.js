@@ -157,27 +157,57 @@ function withMath(text) {
   return out;
 }
 
+// A blank in a fill-in-the-blank prompt is three or more underscores in a row (pollan/qtypes.py counts them the same way).
+// (A "g" regex remembers its position, so only use it with match/matchAll, never .test().)
+const BLANKS = /_{3,}/g;
+const blankCount = (text) => (String(text).match(BLANKS) || []).length;
+
 // A prompt or answer as nodes: ``` fenced blocks become code (never math), other lines keep their line breaks.
-function rich(text) {
+// With { blanks: true } each blank becomes a marker, numbered when there are several, in the text and in code alike.
+function rich(text, { blanks = false } = {}) {
   const out = [];
+  const total = blanks ? blankCount(text) : 0;
+  let seen = 0;
+  // Turn one line of text into nodes: normal text (with math if `math`) and a numbered marker at each blank.
+  // `seen` keeps counting across lines and code blocks so the markers are 1, 2, 3... through the whole prompt.
+  const pieces = (line, math) => {
+    const plain = (s) => (math ? withMath(s) : [document.createTextNode(s)]);
+    if (!total) return plain(line);
+    const nodes = [];
+    let last = 0;
+    for (const m of line.matchAll(BLANKS)) {
+      if (m.index > last) nodes.push(...plain(line.slice(last, m.index)));
+      seen++;
+      nodes.push(h('span', { class: 'blank', role: 'img', 'aria-label': `blank ${seen}` }, total > 1 ? String(seen) : '\u00a0\u00a0'));
+      last = m.index + m[0].length;
+    }
+    if (last < line.length) nodes.push(...plain(line.slice(last)));
+    return nodes;
+  };
   const parts = String(text).split(/^[ \t]*(?:```|~~~)[^\n]*$/m);  // even parts: prose, odd parts: code
   parts.forEach((part, i) => {
     if (i % 2) {
-      out.push(h('pre', { class: 'code' }, document.createTextNode(part.replace(/^\n|\n$/g, ''))));
+      out.push(h('pre', { class: 'code' }, ...pieces(part.replace(/^\n|\n$/g, ''), false)));
       return;
     }
     const lines = part.replace(/^\n+|\n+$/g, '').split('\n');
     if (lines.length === 1 && !lines[0]) return;
     const span = h('span', {});
-    lines.forEach((line, j) => { if (j) span.append(h('br')); span.append(...withMath(line)); });
+    lines.forEach((line, j) => { if (j) span.append(h('br')); span.append(...pieces(line, true)); });
     out.push(span);
   });
   return out;
 }
 
+// A row of buttons of which exactly one is chosen: options are [value, label], onPick(value) is called on a click.
+function segmented(options, current, onPick, label) {
+  return h('div', { class: 'seg', role: 'group', 'aria-label': label },
+    options.map(([value, text]) => h('button', { type: 'button', 'aria-pressed': String(value === current), onclick: () => onPick(value) }, text)));
+}
+
 // The Obsidian-style pill shown on every question, so people know how to answer it.
-const TYPE_TAGS = { mcq: '#choose-one', msq: '#choose-all', frq: '#free-response', slider: '#slider', order: '#ordering' };
-const TYPE_NAMES = { mcq: 'Multiple choice', msq: 'Choose all that apply', frq: 'Free response', slider: 'Slider', order: 'Ordering' };
+const TYPE_TAGS = { mcq: '#choose-one', msq: '#choose-all', frq: '#free-response', slider: '#slider', order: '#ordering', fib: '#fill-in-the-blank' };
+const TYPE_NAMES = { mcq: 'Multiple choice', msq: 'Choose all that apply', frq: 'Free response', slider: 'Slider', order: 'Ordering', fib: 'Fill in the blank' };
 function tagPill(type) {
   return h('span', { class: 'tag' }, TYPE_TAGS[type] || '#' + type);
 }

@@ -140,3 +140,40 @@ def test_answer_counts_keeps_whole_answers_and_emoji():
     got = answer_counts(["Deadlock 🔒", "deadlock  🔒", "Deadlock 🔒", "race conditions", "   ", "🎉"])
     assert got == {"Deadlock 🔒": 3, "race conditions": 1, "🎉": 1}
     assert list(got)[0] == "Deadlock 🔒"
+
+
+def test_summary_and_exports_of_fill_in_the_blank(db, r):
+    md = "# Blanks\n1. A ____ is LIFO. #fib\n\t- stack\n2. Name one: ___ #fib\n"
+    poll_id = polls.upload_poll(db, md, polls.default_creator(db))
+    q1, q2 = [q["question_id"] for q in polls.list_questions(db, poll_id)]
+    sid = sessions.start_session(db, r, poll_id, "CS101")
+    for email, text in (("0@gmail.com", ["Stack"]), ("1@gmail.com", ["queue"])):
+        assert live.submit_answer(r, sid, q1, email, text, 1) == live.OK
+    sessions.next_question(db, r, sid)
+    assert live.submit_answer(r, sid, q2, "0@gmail.com", ["Heap"], 1) == live.OK
+    sessions.end_session(db, r, sid)
+    s = summaries.session_summary(db, sid)
+    first, second = s["questions"]
+    assert first["graded"] and first["labels"] == ["Correct", "Not correct"] and first["counts"] == [1, 1]
+    assert first["marks"] == {"0@gmail.com": True, "1@gmail.com": False}
+    assert first["responses"] == [("0@gmail.com", "Stack"), ("1@gmail.com", "queue")]
+    assert not second["graded"] and second["counts"] is None and second["marks"] is None
+    assert second["responses"] == [("0@gmail.com", "Heap")] and second["answer_counts"] == {"Heap": 1}
+    assert s["graded_total"] == 1 and {st["email"]: st["score"] for st in s["students"]}["0@gmail.com"] == 1
+    rows = summaries.responses(db, session_id=sid)
+    assert [(x["submission"], x["is_correct"]) for x in rows] == [("Stack", True), ("queue", False), ("Heap", None)]
+    header, body = exports.results_table(s)
+    zero = next(row for row in body if row[0] == "0@gmail.com")
+    assert zero[3:6] == ["Stack", "Heap", 1]  # the text of each answer, then the score
+    assert exports.render(s, "xlsx")[:2] == b"PK"  # the workbook builds
+
+
+def test_simulated_students_can_answer_fill_in_the_blank(db, r):
+    poll_id = polls.upload_poll(db, "# Sim\n1. Two ___ and ___ #fib\n\t- a\n\t- b\n", polls.default_creator(db))
+    sid = sessions.start_session(db, r, poll_id, "CS101")
+    question = live.get_current_question(r, sid, "0@gmail.com")
+    rng = random.Random(3)
+    for email in ("0@gmail.com", "1@gmail.com"):
+        assert live.submit_answer(r, sid, question["question_id"], email,
+                                  qtypes.get("fib").random_answer(rng, question)) == live.OK
+    assert live.live_stats(db, r, sid)["total_responses"] == 2
