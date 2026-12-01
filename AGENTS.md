@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Pollan: a LAN polling server (FastAPI + SQLite + Redis) for a Raspberry Pi. The backend is being written from scratch to make the existing tests pass.
+Pollan: a LAN polling server (FastAPI + SQLite + Redis) for a Raspberry Pi. Every build phase is done (`TODO.md`); work now is fixes, the speedups in `TODO.md`, and the spec's *Later, not now*.
 
 ## Sources of truth
 
-- `docs/spec.md` defines every behavior: status codes, messages, JSON shapes, ordering, close codes. Read the section for the area you are implementing before writing it.
+- `docs/spec.md` defines every behavior: status codes, messages, JSON shapes, ordering, close codes. Read the section for the area you are changing before touching it.
 - `tests/` are written from the spec. **The spec wins, then the tests, then your code.** When a test and the spec disagree, stop and report it to the user; edit tests only when they ask.
 - `GLOSSARY.md` names things. Use its words in code, messages and identifiers: participant (never user/student), host, poll, session, group, roster, submission, response.
 - `docs/adr/` explains the big decisions. Reopening one needs the user's agreement.
@@ -19,19 +19,7 @@ Pollan: a LAN polling server (FastAPI + SQLite + Redis) for a Raspberry Pi. The 
 .venv/bin/python -m src <command>         # the CLI: start, seed, reset, create-host, simulate, end-session, end-server
 ```
 
-Python 3.11+ (`tomllib` for config). Dependencies are minimum versions in `requirements*.txt`; add new ones there.
-
-## Build order
-
-Implement one step at a time and get its tests green before the next (tick the step off in `TODO.md` when its tests pass; `docs/implementation-plan.md` details each step). `tests/conftest.py` imports `src.api.app`, `src.cli` and `src.config`, so nothing collects until all three modules exist, and most API tests use the `host` fixture, which needs `create-host` (step 2).
-
-1. Skeleton: `config`, `errors`, `storage/sqlite`, `api/app` (`create_app`, error format, pages, static) — `tests/logic/test_config.py`, `test_database.py`, `tests/api/test_pages_and_info.py`
-2. Accounts, tokens, guards, `create-host` — `test_auth.py`, `test_accounts_cli.py`
-3. Groups — `test_groups.py`
-4. Polls and the five question types — `test_polls.py`, `test_question_definitions.py`
-5. Sessions, Redis live path, websockets, flush — `test_sessions.py`, `test_live_*.py`, `test_server_stop.py`
-6. Results and CSVs — `test_results.py`
-7. Rest of the CLI, `simulate`, `seed/` — `test_server_cli.py`, `test_seed_and_simulate.py`, `test_start_real_redis.py` (needs `redis-server` on PATH)
+Python 3.11+ (`tomllib` for config). Dependencies are minimum versions in `requirements*.txt`; add new ones there. `static/` has no tests: run `node --check static/*.js` and walk through the pages by hand (`README.md` has the demo setup).
 
 ## Architecture boundaries
 
@@ -61,3 +49,11 @@ The tests import exactly these names; their signatures are fixed by the spec's *
 - JSON integers are strict: `1.5`, `"1"` and `true` are not whole numbers (check `type(x) is int`).
 - Responses are stored raw and graded only when tallies, the host view or results are built. Results are computed on demand, never stored.
 - Correct answers, passwords, hashes and raw fingerprints never reach participants or any response body that the spec does not list them in.
+
+## Gotchas
+
+- `start` gives the app a `redis.asyncio` client on a `BlockingConnectionPool`. redis-py's default async pool refuses the 101st concurrent connection, which a burst of answers or a "next" to every socket reaches; keep the blocking pool.
+- Redis replies may be `bytes` or `str` depending on the client; read them through `keys.text()`.
+- SQLite work from async code goes through one of two thread pools: `api.accounts.in_db` (FastAPI's, for requests, including slow argon2 sign-ins) or `storage.sqlite.run` (the live path: answers, the flush, session changes). Keep the live path off FastAPI's pool so sign-ins never stall answers.
+- Whatever changes the running session (start, next, end, flush) holds `app.state.flush_lock`. Answers do not; they `WATCH` the state hash so nothing is written after a question closes.
+- `redis-server` runs in its own process session so Ctrl+C reaches Pollan's final flush before Redis stops; `stop_redis` stops it. A `kill -9` of Pollan leaves Redis running.

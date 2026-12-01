@@ -2,32 +2,65 @@
 
 A LAN polling system for a Raspberry Pi behind a travel router with no internet. The host builds polls and runs them as sessions. Participants sign in on their own devices and answer. The host watches responses arrive live, then gets attendance, the responses and CSV exports.
 
-**Status:** being rebuilt from scratch. The spec and tests are written; the backend is not. The old prototype lives in git history.
+**Status:** working prototype. Every phase of the build is done and the test suite passes; open work is in [TODO.md](TODO.md).
 
-## Getting started
+## Running Pollan
+
+You need Python 3.11+ and `redis-server` on your `PATH`; `start` launches Redis itself.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest
+.venv/bin/pip install -r requirements-dev.txt     # or requirements.txt to only run the server
+
+.venv/bin/python -m src reset --yes               # empty database (refused while the server runs)
+.venv/bin/python -m src create-host host@example.test --first Hal --last Host   # asks for the password twice
+.venv/bin/python -m src seed                      # demo participants, two groups and a sample poll
+.venv/bin/python -m src start                     # Ctrl+C stops it; a running session resumes next start
 ```
 
-Commands, build order and coding rules are in [AGENTS.md](AGENTS.md).
+Run `create-host` before `seed`: the sample poll is only created once a host exists.
+
+| What | Where |
+|---|---|
+| Participant page | `http://192.168.0.31:8000/` (`start` also prints the LAN address) |
+| Host page | `http://127.0.0.1:8000/host` |
+| Redis | `127.0.0.1:6391`, data in `data/redis/` |
+
+**Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.
+
+**Demo.** `seed` creates `p01@example.test` to `p30@example.test`, all with password `pollan-demo`. Start a session from the host page, then, in another terminal:
+
+```sh
+.venv/bin/python -m src simulate --participants 5   # 1 to 30 (default 20); answers until the session ends
+.venv/bin/python -m src end-session                 # ends the running session, keeps the server up
+.venv/bin/python -m src end-server                  # stops the server and Redis
+```
+
+## Testing
+
+```sh
+.venv/bin/pytest            # the default suite, with fake Redis
+.venv/bin/pytest -m redis   # the opt-in test that runs `start` with a real redis-server
+```
+
+Commands, architecture and coding rules are in [AGENTS.md](AGENTS.md).
 
 ## Where things are
 
 | Path | What it is |
 |---|---|
-| [AGENTS.md](AGENTS.md) | How to work on the code: commands, build order, architecture, conventions |
+| [AGENTS.md](AGENTS.md) | How to work on the code: commands, architecture, conventions |
 | [docs/spec.md](docs/spec.md) | What the system does, in full. Settles every disagreement |
 | [GLOSSARY.md](GLOSSARY.md) | The vocabulary to use everywhere |
 | [docs/adr/](docs/adr/) | Why the big decisions went the way they did |
-| [docs/implementation-plan.md](docs/implementation-plan.md) | The build, phase by phase, with each phase's files, interfaces and test command |
-| [TODO.md](TODO.md) | Which phases are done |
+| [docs/implementation-plan.md](docs/implementation-plan.md) | How the build was done, phase by phase (historical) |
+| [TODO.md](TODO.md) | Build progress and open work |
+| [src/](src/) | The server: `api/` (HTTP and websockets), `logic/` (the rules), `storage/` (SQLite and Redis plumbing), `cli.py` |
 | [src/storage/schema.sql](src/storage/schema.sql) | The database schema |
-| [data/config.example.toml](data/config.example.toml) | The configuration template |
-| `static/` | The web pages; the changes they need are in the spec's *Changes `static/` needs* |
+| [static/](static/) | The participant and host pages |
+| [seed/](seed/) | Demo participants, groups and poll, loaded by `seed` |
+| [data/config.example.toml](data/config.example.toml) | The configuration template and its defaults |
 
 ## Progress
 
-The build is tracked in [TODO.md](TODO.md), phase by phase, following [docs/implementation-plan.md](docs/implementation-plan.md). Deferred work is listed in the spec under *Later, not now*.
+All build phases in [TODO.md](TODO.md) are complete. Planned speedups are listed there too, and deferred features are in the spec under *Later, not now*.
