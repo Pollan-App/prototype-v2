@@ -12,7 +12,7 @@ The endpoints, the websocket protocol, password hashing, hashed tokens and the f
 | Answers | option **indexes** (ordering needs them; duplicate or LaTeX options stay unambiguous) | option text |
 | Roles | `host` / `user` | `admin` / `student` |
 | Summary of a running session | allowed (it flushes first) | 409 until stopped |
-| Question types | `mcq`, `msq`, `frq`, `slider`, `order` | `mcq`, `frq` |
+| Question types | `mcq`, `msq`, `frq`, `slider`, `order`, `fib` | `mcq`, `frq` |
 
 ## How the Python code is split up
 
@@ -83,9 +83,9 @@ On the next `serve`, `sessions.resume` picks up every session still marked runni
 
 The tables are `users`, `tokens`, `polls`, `questions`, `groups`, `sessions`, `session_questions` and `answers`; the full DDL, with constraints and comments, is in [pollan/schema.sql](pollan/schema.sql).
 
-`questions.type` is one of `mcq`, `msq`, `frq`, `slider`, `order`. A submission is a JSON list of option indexes (`mcq`/`msq`), `[value]` (`slider`), the item indexes in the student's order (`order`), or the raw text (`frq`). `sessions.group_name` is NULL for a session open to everyone.
+`questions.type` is one of `mcq`, `msq`, `frq`, `slider`, `order`, `fib`. A submission is a JSON list of option indexes (`mcq`/`msq`), `[value]` (`slider`), the item indexes in the student's order (`order`), the raw text (`frq`), or a JSON list with one text per blank (`fib`). For `fib`, `answers` is `[]` and `correct` is the accepted spellings of each blank, `[["stack"], ["queue", "line"]]` (`[]` = not scored); the number of blanks comes from the prompt (`qtypes.blank_count`: runs of three or more underscores). `sessions.group_name` is NULL for a session open to everyone.
 
-The schema is only created if missing, so a `pollan.db` made before a schema change keeps the old tables: run `python pollan.py nuke` once, then `demo`.
+The schema is only created if missing, so a `pollan.db` made before a schema change keeps the old tables: run `python pollan.py nuke` once, then `demo`. The one exception is the `questions.type` check, which `db.connect` upgrades in place (`db._migrate`: copy into a new table, drop, rename, keeping every poll, session and answer), so a database from before `fib` accepts fill-in-the-blank questions without a `nuke`.
 
 ## Web endpoints
 
@@ -100,6 +100,7 @@ Send `Authorization: Bearer <token>` on everything except register, login and `/
 | `POST /auth/logout` | Signed in | Delete the token and close its websockets (204). |
 | `GET /auth/me` | Signed in | `{"email", "role", "name"}`. |
 | `GET /polls`, `GET /groups` | Host | Polls with their question counts; groups with their sizes. |
+| `POST /polls` | Host | Save a poll made in the poll builder: `{"title", "questions": [{"prompt", "type", "options", "correct"}]}` → 201 `{"poll_id", "title", "questions"}`. Each question is checked by its type like an edited one (422 names the question number; `correct` may be left out for `frq`, `order`, unscored `mcq`/`msq`/`fib`); a title in use is 409. |
 | `POST /questions` | Host | Upload a poll: `{"markdown"}` → 201 `{"poll_id", "title", "questions"}`. Parse errors are 422 and name the line; a title in use is 409. |
 | `GET /questions?poll_id=` | Host | Questions, with their correct answers. |
 | `GET`, `PUT`, `DELETE /questions/{id}` | Host | Read, change (`prompt`, `type`, `options`, `correct`, checked again) or delete one question. 409 once it has been asked, or while its poll runs. |
@@ -128,7 +129,7 @@ The first message on either socket must be the login, within 10 seconds: the tok
 // server, on connect and on every new question; your_answer restores the student's choice after a reconnect
 {"type": "question", "session_id": 3, "title": "Week 9", "group_name": "CS101", "your_answer": null,
  "question": {"question_id": 12, "position": 1, "total": 8, "type": "mcq", "prompt": "...", "options": ["A", "B"]}}
-// (an order question also has "ids": each shuffled item's stored index)
+// (an order question also has "ids": each shuffled item's stored index; a fill-in-the-blank question has "blanks": how many, and its options are empty)
 
 // client; sending again replaces the earlier answer while the question is open
 {"type": "answer", "question_id": 12, "submission": [1]}
@@ -153,7 +154,8 @@ The other error codes are `bad_submission`, `bad_message`, `bad_fingerprint`, `d
  "question": {...}, "correct": [0], "total_responses": 28, "roster_size": 30,
  "roster": [{"email", "name", "answered"}],
  "labels": ["A", "B"], "counts": [20, 8], "good": [0],        // bars (question types with options)
- "responses": [["email", "text"]], "answer_counts": {"deadlock 🔒": 4}}  // or, for free response, these instead
+ "responses": [["email", "text"]], "answer_counts": {"deadlock 🔒": 4},     // free response and fill in the blank also have these
+ "marks": {"email": true}}  // scored fill in the blank only: whether each answer is right (null otherwise)
 // "question" is null between two questions
 
 {"type": "fingerprint_alert", "fingerprint": "...", "email": "b@...", "also_seen_as": ["a@..."], "blocked": false}
@@ -175,11 +177,11 @@ The host only listens; commands go through the HTTP endpoints.
 
 ## The pages
 
-`static/common.js` holds what both pages share: the element builder `h()` (text goes in as text, never as HTML, because answers are user input), the LaTeX renderer, `rich()` for prompts with code blocks, the sign-in and registration forms, the API client and the fingerprint. `style.css` defines every colour as a variable on `:root`, again for dark mode, so new components should use those variables.
+`static/common.js` holds what both pages share: the element builder `h()` (text goes in as text, never as HTML, because answers are user input), the LaTeX renderer, `rich()` for prompts with code blocks, the sign-in and registration forms, the API client and the fingerprint. `style.css` defines every colour as a variable on `:root`, again for dark mode, so new components should use those variables. `theme.js` (loaded in `<head>`, so there is no flash) puts `data-theme="light"` or `"dark"` on `<html>` from `localStorage` and adds the Auto/Light/Dark switch to the top bar; with no attribute the device setting applies. `builder.js` is the poll builder; its `questionPayload`, `questionProblems` and `draftFromQuestions` are pure functions. In `host.js`, presenter mode is the `presenter` flag: views that support it set `redraw` and add `body.presenting`, and every place that would name a student checks the flag.
 
 ## Adding a question type
 
 1. A class in [pollan/qtypes.py](pollan/qtypes.py) (how an answer is validated, graded, shown as text, tallied, randomly generated for the simulator, and how a definition is checked), registered in `TYPES`.
 2. A `#tag` and its parsing rules in [pollan/parser.py](pollan/parser.py).
-3. An input in [pollan/static/student.js](pollan/static/student.js) (`inputs`) and its text in `answerText`, and, if it is not a set of bars or a list of answers, a view in [pollan/static/host.js](pollan/static/host.js). Its pill and name go in `TYPE_TAGS` and `TYPE_NAMES` in `common.js`.
+3. (If the type keeps its answers as text, set `lists_answers = True` so the host also gets `responses`/`answer_counts`, and override `check`'s `prompt` argument if the prompt is part of the question.) An input in [pollan/static/student.js](pollan/static/student.js) (`inputs`) and its text in `answerText`, and, if it is not a set of bars or a list of answers, a view in [pollan/static/host.js](pollan/static/host.js). Its pill and name go in `TYPE_TAGS` and `TYPE_NAMES` in `common.js`.
 4. Add it to the `type` constraint in `schema.sql` and to `tests/test_qtypes.py`.

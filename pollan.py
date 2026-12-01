@@ -134,10 +134,11 @@ def cmd_demo(args):
     cmd_init(args)
     cmd_seed(args)
     with open_db(args) as conn:
-        try:
-            upload_file(conn, config.SEED_DIR / "sample_poll.md", None)
-        except PollanError as e:
-            print(f"sample poll not uploaded: {e}")
+        for name in ("sample_poll.md", "fill_in_blank_poll.md"):
+            try:
+                upload_file(conn, config.SEED_DIR / name, None)
+            except PollanError as e:
+                print(f"{name} not uploaded: {e}")
     cmd_serve(args)
 
 
@@ -209,7 +210,7 @@ def build_parser():
     up.add_argument("file")
     up.add_argument("--creator", help="creator email (default: the first host)")
     command("serve", cmd_serve, "run the web app: students at /, the host at /host", parents=[listen])
-    command("demo", cmd_demo, "init, seed, upload the sample poll and serve", parents=[listen])
+    command("demo", cmd_demo, "init, seed, upload the sample polls and serve", parents=[listen])
     st = command("start", cmd_start, "start a session from the terminal")
     st.add_argument("title", help="poll title (the md's first heading)")
     st.add_argument("--group", help="the group that takes part (default: open to every signed-in user)")

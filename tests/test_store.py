@@ -1,8 +1,10 @@
 import json
+import sqlite3
 
 import pytest
 
 from pollan import config, flush, flusher, keys, live, polls, sessions
+from pollan import db as pdb
 from pollan.errors import Conflict, Invalid, NotFound, PollanError
 from pollan.live import CLOSED, INVALID, NOT_MEMBER, OK
 from tests.conftest import TEMPLATE
@@ -395,3 +397,199 @@ def test_upload_errors_have_http_statuses(db):
     with pytest.raises(Conflict, match="already exists"):
         polls.upload_poll(db, TEMPLATE.read_text(), "host@gmail.com")
         polls.upload_poll(db, TEMPLATE.read_text(), "host@gmail.com")
+
+
+# --- fill in the blank -----------------------------------------------------------------------
+
+FIB_MD = """# Blanks
+1. A ____ is LIFO and a ___ is FIFO. #fib
+\t- stack
+\t- queue | line
+2. Name a data structure: ____ #fib
+"""
+
+
+def fib_session(db, r):
+    poll_id = polls.upload_poll(db, FIB_MD, polls.default_creator(db))
+    q1, q2 = [q["question_id"] for q in polls.list_questions(db, poll_id)]
+    return sessions.start_session(db, r, poll_id, "CS101"), q1, q2
+
+
+def test_fill_in_the_blank_live(db, r):
+    sid, q1, q2 = fib_session(db, r)
+    student = live.get_current_question(r, sid, IN)
+    assert student["type"] == "fib" and student["blanks"] == 2 and student["options"] == []
+    assert "stack" not in json.dumps(student) and "correct" not in student  # the accepted answers stay hidden
+    assert live.submit_answer(r, sid, q1, IN, ["Stack", "LINE"]) == OK
+    assert live.submit_answer(r, sid, q1, "1@gmail.com", ["stack", "pile"]) == OK
+    assert live.submit_answer(r, sid, q1, "2@gmail.com", ["stack"]) == INVALID  # one text per blank
+    assert live.submit_answer(r, sid, q1, "2@gmail.com", "stack") == INVALID
+    assert live.submit_answer(r, sid, q1, "2@gmail.com", ["", " "]) == INVALID
+    assert live.submit_answer(r, sid, q2, IN, ["x", "y"]) == CLOSED  # not the open question
+    s = live.live_stats(db, r, sid)
+    assert s["correct"] == [["stack"], ["queue", "line"]]
+    assert s["labels"] == ["Correct", "Not correct"] and s["counts"] == [1, 1] and s["good"] == [0]
+    assert s["marks"] == {IN: True, "1@gmail.com": False}
+    assert sorted(s["responses"]) == [[IN, "Stack | LINE"], ["1@gmail.com", "stack | pile"]]
+    assert s["answer_counts"] == {"Stack | LINE": 1, "stack | pile": 1} and s["total_responses"] == 2
+    flush.flush(db, r, sid)
+    assert answers(db, sid)[(q1, IN)]["submission"] == '["Stack", "LINE"]'
+
+
+def test_fill_in_the_blank_without_answers_lists_but_does_not_score(db, r):
+    sid, q1, q2 = fib_session(db, r)
+    sessions.next_question(db, r, sid)
+    live.submit_answer(r, sid, q2, IN, " Queue ")
+    live.submit_answer(r, sid, q2, "1@gmail.com", ["queue"])
+    live.submit_answer(r, sid, q2, "2@gmail.com", ["Stack"])
+    s = live.live_stats(db, r, sid)
+    assert s["counts"] is None and s["marks"] is None and s["correct"] == []
+    assert s["answer_counts"] == {"Queue": 2, "Stack": 1}  # case and spacing do not split an answer
+
+
+def test_written_answers_keep_the_shape_the_host_page_reads(db, r, session):
+    for _ in range(4):
+        sessions.next_question(db, r, session)
+    live.submit_answer(r, session, qid(db, 5), IN, "Ada")
+    s = live.live_stats(db, r, session)
+    assert s["responses"] == [[IN, "Ada"]] and s["marks"] is None and s["counts"] is None
+
+
+def test_many_written_answers_are_all_listed(db, r, session):
+    for _ in range(4):
+        sessions.next_question(db, r, session)
+    q = qid(db, 5)
+    emails = [f"{i}@gmail.com" for i in range(5)]
+    for email in emails:
+        live.submit_answer(r, session, q, email, f"a{email[0]}")
+    assert len(live.live_stats(db, r, session)["responses"]) == 5 and live.LATEST_RESPONSES >= 200
+
+
+def test_editing_a_question_into_fill_in_the_blank(db, r, poll):
+    q1 = qid(db, 1)
+    q = polls.update_question(db, q1, {"type": "fib", "prompt": "The capital of France is ____.",
+                                       "correct": [["Paris"]]})
+    assert q["type"] == "fib" and q["options"] == [] and q["correct"] == [["Paris"]]  # the old options go
+    with pytest.raises(Invalid, match="2 blanks but 1"):
+        polls.update_question(db, q1, {"prompt": "A ___ and a ___", "correct": [["x"]]})
+    with pytest.raises(Invalid, match="at least one blank"):
+        polls.update_question(db, q1, {"prompt": "no blanks left"})
+
+
+# --- creating a poll from structured data (the poll builder) ---------------------------------
+
+BUILT = [
+    {"prompt": "Pick one", "type": "mcq", "options": [" A ", "B"], "correct": [1]},
+    {"prompt": "Pick some", "type": "msq", "options": ["x", "y", "z"], "correct": [0, 2]},
+    {"prompt": "Why?", "type": "frq"},
+    {"prompt": "How many?", "type": "slider", "options": [0, 10], "correct": [4]},
+    {"prompt": "Order them", "type": "order", "options": ["first", "second", "third"]},
+    {"prompt": "A ___ and a ___", "type": "fib", "correct": [[" x "], ["y", "z"]]},
+    {"prompt": "Unscored ___", "type": "fib", "options": [], "correct": []},
+]
+
+
+def test_create_poll_saves_every_type(db):
+    poll_id = polls.create_poll(db, "  Built   in the app ", BUILT, "host@gmail.com")
+    assert db.execute("SELECT title FROM polls WHERE poll_id = ?", (poll_id,)).fetchone()[0] == "Built in the app"
+    qs = polls.list_questions(db, poll_id)
+    assert [q["position"] for q in qs] == list(range(1, 8))
+    assert [q["type"] for q in qs] == ["mcq", "msq", "frq", "slider", "order", "fib", "fib"]
+    assert qs[0]["options"] == ["A", "B"]  # trimmed
+    assert qs[2]["options"] == [] and qs[2]["correct"] is None  # frq: nothing to give
+    assert qs[4]["correct"] == [0, 1, 2]  # an order question's answer is its own order
+    assert qs[5]["correct"] == [["x"], ["y", "z"]] and qs[6]["correct"] == []
+
+
+def test_a_built_poll_can_be_run(db, r):
+    poll_id = polls.create_poll(db, "Built", BUILT, "host@gmail.com")
+    sid = sessions.start_session(db, r, poll_id, None)
+    assert [sessions.next_question(db, r, sid) for _ in range(6)] == [q["question_id"] for q in
+                                                                       polls.list_questions(db, poll_id)[1:]]
+
+
+@pytest.mark.parametrize("title, questions, message", [
+    ("", BUILT, "needs a title"),
+    ("   ", BUILT, "needs a title"),
+    (None, BUILT, "needs a title"),
+    ("T" * 201, BUILT, "title is too long"),
+    ("T", [], "at least one question"),
+    ("T", None, "at least one question"),
+    ("T", [{"prompt": "q", "type": "frq"}] * 201, "at most 200"),
+    ("T", ["nope"], "question 1: expected an object"),
+    ("T", [{"prompt": " ", "type": "frq"}], "question 1: the prompt cannot be empty"),
+    ("T", [{"prompt": "x" * 10_001, "type": "frq"}], "prompt is too long"),
+    ("T", [{"prompt": "q", "type": "essay"}], "question 1: type must be one of"),
+    ("T", [{"prompt": "q", "type": "frq"}, {"prompt": "q", "type": "mcq", "options": [], "correct": []}],
+     "question 2: a choice question needs at least one option"),
+    ("T", [{"prompt": "q", "type": "mcq", "options": ["a", "b"], "correct": [5]}], "question 1: correct must list"),
+    ("T", [{"prompt": "q", "type": "slider", "options": [0, 10]}], "slider"),  # no correct value to guess
+    ("T", [{"prompt": "q", "type": "slider", "options": [10, 0], "correct": [5]}], "slider"),
+    ("T", [{"prompt": "q", "type": "order", "options": ["only"]}], "at least two items"),
+    ("T", [{"prompt": "q", "type": "frq", "options": ["a"]}], "no options"),
+    ("T", [{"prompt": "no blank", "type": "fib"}], "at least one blank"),
+    ("T", [{"prompt": "a ___ b ___", "type": "fib", "correct": [["x"]]}], "2 blanks but 1"),
+    ("T", [{"prompt": "a ___", "type": "fib", "correct": [[]]}], "1 to 20 accepted"),
+])
+def test_create_poll_rejects_bad_input(db, title, questions, message):
+    with pytest.raises(Invalid, match=message):
+        polls.create_poll(db, title, questions, "host@gmail.com")
+    assert db.execute("SELECT COUNT(*) FROM polls").fetchone()[0] == 0  # nothing half saved
+
+
+def test_create_poll_title_must_be_new(db, poll):
+    with pytest.raises(Conflict, match="already exists"):
+        polls.create_poll(db, "Test question", BUILT, "host@gmail.com")
+
+
+# --- an older database -----------------------------------------------------------------------
+
+def old_database(path):
+    """A pollan.db made before fill in the blank: the same schema with the old CHECK on questions.type."""
+    old = pdb.SCHEMA.read_text().replace(", 'fib'", "")
+    assert "'fib'" not in old
+    conn = sqlite3.connect(path)
+    conn.executescript(old)
+    conn.execute("INSERT INTO users VALUES ('host@gmail.com', 'x', 'H', 'H', 'host'), ('a@gmail.com', 'x', 'A', 'A', 'user')")
+    conn.execute("INSERT INTO polls VALUES (1, 'Old', '2025-01-01T00:00:00', 'host@gmail.com')")
+    conn.execute("INSERT INTO questions VALUES (1, 1, 1, 'Pick', 'mcq', '[\"a\",\"b\"]', '[0]')")
+    conn.execute("INSERT INTO questions VALUES (2, 1, 2, 'Why?', 'frq', '[]', NULL)")
+    conn.execute("DELETE FROM questions WHERE question_id = 2")  # the autoincrement counter now runs ahead of the rows
+    conn.execute("INSERT INTO sessions VALUES (1, 1, NULL, 'ended', NULL, '2025-01-01T00:00:00', '2025-01-01T00:01:00')")
+    conn.execute("INSERT INTO session_questions VALUES (1, 1, '2025-01-01T00:00:00', '2025-01-01T00:01:00')")
+    conn.execute("INSERT INTO answers VALUES (1, 1, 'a@gmail.com', '[0]', '2025-01-01T00:00:30', '7')")
+    conn.commit()
+    with pytest.raises(sqlite3.IntegrityError):  # the old table really refuses the new type
+        conn.execute("INSERT INTO questions VALUES (9, 1, 9, 'x ___', 'fib', '[]', '[]')")
+    conn.close()
+
+
+def test_an_older_database_is_upgraded_in_place(tmp_path):
+    path = tmp_path / "old.db"
+    old_database(path)
+    conn = pdb.connect(path)
+    try:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1  # back on after the rebuild
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert [tuple(row) for row in conn.execute("SELECT question_id, type, answers FROM questions")] == [
+            (1, "mcq", '["a","b"]')]
+        assert conn.execute("SELECT submission FROM answers").fetchone()[0] == "[0]"  # answers kept and still linked
+        poll_id = polls.create_poll(conn, "New", [{"prompt": "A ___", "type": "fib", "correct": [["x"]]}],
+                                    "host@gmail.com")
+        assert polls.list_questions(conn, poll_id)[0]["question_id"] > 2  # ids carry on, none are reused
+        with pytest.raises(sqlite3.IntegrityError):  # the rest of the constraints survived the rebuild
+            conn.execute("INSERT INTO questions VALUES (50, 1, 1, 'dup position', 'frq', '[]', NULL)")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO questions VALUES (51, 1, 9, 'x', 'essay', '[]', NULL)")
+    finally:
+        conn.close()
+    again = pdb.connect(path)  # a second start does not rebuild anything
+    assert again.execute("SELECT COUNT(*) FROM questions").fetchone()[0] == 2
+    again.close()
+
+
+def test_a_new_database_needs_no_upgrade(tmp_path):
+    conn = pdb.connect(tmp_path / "new.db")
+    assert "'fib'" in conn.execute("SELECT sql FROM sqlite_master WHERE name = 'questions'").fetchone()[0]
+    assert not [t for t in conn.execute("SELECT name FROM sqlite_master") if "rebuilt" in t[0]]
+    conn.close()

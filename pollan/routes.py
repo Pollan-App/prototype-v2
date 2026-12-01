@@ -100,6 +100,17 @@ def build_routes(ctx):
         with ctx.db() as db:
             return polls.list_polls(db)
 
+    @api("host", status=201)
+    def create_poll(user, body, request):
+        """A poll made in the poll builder: {"title", "questions": [{"prompt", "type", "options", "correct"}]}."""
+        with ctx.db() as db:
+            poll_id = polls.create_poll(db, body.get("title"), body.get("questions"), user["email"])
+            title = db.execute("SELECT title FROM polls WHERE poll_id = ?", (poll_id,)).fetchone()["title"]
+            return {"poll_id": poll_id, "title": title, "questions": polls.list_questions(db, poll_id)}
+
+    async def polls_route(request):
+        return await (create_poll if request.method == "POST" else list_polls)(request)
+
     @api("host")
     def list_groups(user, body, request):
         with ctx.db() as db:
@@ -255,7 +266,7 @@ def build_routes(ctx):
         Route("/auth/logout", logout, methods=["POST"]),
         Route("/auth/me", me),
         Route("/info", info),
-        Route("/polls", list_polls),
+        Route("/polls", polls_route, methods=["GET", "POST"]),
         Route("/groups", list_groups),
         Route("/questions", upload, methods=["POST"]),
         Route("/questions", list_questions, methods=["GET"]),
