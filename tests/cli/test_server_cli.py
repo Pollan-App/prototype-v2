@@ -7,7 +7,7 @@ import sqlite3
 import httpx2 as httpx
 from websockets.sync.client import connect as ws_connect
 
-from tests.helpers import HOST_EMAIL, HOST_PASSWORD, db_rows, write_config
+from tests.helpers import HOST_EMAIL, HOST_PASSWORD, db_rows, free_port, write_config
 
 
 def create_host(run_cli):
@@ -52,8 +52,28 @@ def test_start_refuses_a_different_schema_version(client, data_dir, run_cli):
     assert "reset" in err
 
 
-def test_start_refuses_when_the_redis_port_is_taken(data_dir, run_cli):
+def test_start_redis_refuses_when_the_redis_port_is_taken(data_dir, run_cli):
     with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        write_config(data_dir / "config.toml", redis_port=port)
+        code, _, err = run_cli("start", "--start-redis")
+    assert code == 1
+    assert str(port) in err or "redis_port" in err
+
+
+def test_start_refuses_when_no_redis_answers(data_dir, run_cli):
+    port = free_port()
+    write_config(data_dir / "config.toml", redis_port=port)
+    code, _, err = run_cli("start")
+    assert code == 1
+    assert str(port) in err or "redis_port" in err
+    assert "--start-redis" in err
+
+
+def test_start_refuses_when_something_else_holds_the_redis_port(data_dir, run_cli):
+    with socket.socket() as taken:  # listens, but never answers PING
         taken.bind(("127.0.0.1", 0))
         taken.listen()
         port = taken.getsockname()[1]

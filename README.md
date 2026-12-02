@@ -6,7 +6,7 @@ A LAN polling system for a Raspberry Pi behind a travel router with no internet.
 
 ## Running Pollan
 
-You need Python 3.11+ and `redis-server` on your `PATH`; `start` launches Redis itself.
+You need Python 3.11+ and Redis. `start` uses the Redis already running on `127.0.0.1:6391` (`redis_port`), for example one run as a system service with append-only mode on. Or, with `redis-server` on your `PATH`, `start --start-redis` runs Redis itself and stops it when Pollan stops.
 
 ```sh
 python3 -m venv .venv
@@ -15,7 +15,8 @@ python3 -m venv .venv
 .venv/bin/python -m src reset --yes               # empty database (refused while the server runs)
 .venv/bin/python -m src create-host host@example.test --first Hal --last Host   # asks for the password twice
 .venv/bin/python -m src seed                      # demo participants, two groups and a sample poll
-.venv/bin/python -m src start                     # Ctrl+C stops it; a running session resumes next start
+.venv/bin/python -m src start --start-redis       # Ctrl+C stops it; a running session resumes next start
+                                                  # (drop --start-redis when Redis already runs)
 ```
 
 Run `create-host` before `seed`: the sample poll is only created once a host exists.
@@ -24,7 +25,7 @@ Run `create-host` before `seed`: the sample poll is only created once a host exi
 |---|---|
 | Participant page | (`start` prints the LAN address) |
 | Host page | `http://127.0.0.1:8000/host` |
-| Redis | `127.0.0.1:6391`, data in `data/redis/` |
+| Redis | `127.0.0.1:6391`; with `--start-redis`, data in `data/redis/` |
 
 **Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.
 
@@ -33,14 +34,14 @@ Run `create-host` before `seed`: the sample poll is only created once a host exi
 ```sh
 .venv/bin/python -m src simulate --participants 5   # 1 to 30 (default 20); answers until the session ends
 .venv/bin/python -m src end-session                 # ends the running session, keeps the server up
-.venv/bin/python -m src end-server                  # stops the server and Redis
+.venv/bin/python -m src end-server                  # stops the server, and Redis if --start-redis started it
 ```
 
 ## Testing
 
 ```sh
 .venv/bin/pytest            # the default suite, with fake Redis
-.venv/bin/pytest -m redis   # the opt-in test that runs `start` with a real redis-server
+.venv/bin/pytest -m redis   # the opt-in tests that run `start` with a real redis-server
 ```
 
 Commands, architecture and coding rules are in [AGENTS.md](AGENTS.md).

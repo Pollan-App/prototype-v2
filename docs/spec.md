@@ -46,7 +46,7 @@ SQLite holds all of it, and [src/storage/schema.sql](../src/storage/schema.sql) 
 
 **SQLite** is opened on every connection with `foreign_keys = ON`, `journal_mode = WAL`, `synchronous = NORMAL` and `busy_timeout = 5000`. Requests use a short-lived connection each. One background thread runs the flush and writes each batch in a single transaction. `schema.sql` sets `PRAGMA user_version = 1`. There are no migrations while this is a prototype: if the file's version differs from the code's, `start` refuses and says to run `reset`.
 
-**Redis** is a child process of `start`, with its data in `data/redis/`, append-only mode on and `everysec`, on `redis_port` (default 6391). `start` refuses to run if that port is in use. Keys have fixed names under the `pollan:live:` prefix, with no session id in them. The state hash stores the `session_id`, and startup checks it against SQLite, discarding keys that don't match. Ending a session, or `reset`, deletes every `pollan:live:*` key. While a session runs, Redis holds:
+**Redis** listens on `127.0.0.1:redis_port` (default 6391). By default `start` uses a Redis that is already running there, managed outside Pollan (for example by a system service), and leaves it running when Pollan stops; that Redis should run append-only with `everysec`, or the durability below does not hold. With `--start-redis`, Redis is instead a child process of `start`, with its data in `data/redis/`, append-only mode on and `everysec`, and it stops when Pollan stops. Keys have fixed names under the `pollan:live:` prefix, with no session id in them. The state hash stores the `session_id`, and startup checks it against SQLite, discarding keys that don't match. Ending a session deletes every `pollan:live:*` key. `reset` empties `data/redis/`; keys left in a Redis that Pollan did not start are deleted at the next `start`, because no session is running then. While a session runs, Redis holds:
 
 - the open question's public view (so participants and late joiners need no SQLite read), whether it is closed, and its correct answer if it has one, host-only
 - the roster, as a set of emails (absent when the session has no group)
@@ -91,7 +91,7 @@ An answer whose `question_id` is not the open question gets `question_closed`.
 
 **Starting up.** `start` checks SQLite for a `running` session. If there is none, it starts normally. If there is one, it brings it back with everything it can: if Redis holds the same `session_id`, it resumes as is; otherwise it rebuilds the open question, the roster, the flushed responses and the fingerprint map from SQLite. Responses that were never flushed are lost, and alerts already raised are not raised again. Participants' pages reconnect by themselves, and the host sees the session as running.
 
-**When Redis fails.** Redis is a child of the server, so this should be rare. There is no fallback to SQLite, because two write paths mean two sets of bugs. A participant's answer gets an `error` with code `unavailable` and the page keeps the answer for a retry. "Next" and "End" are refused with a 503 if the flush cannot complete. The host sees a "storage unavailable" banner.
+**When Redis fails.** Redis runs on the same machine, so this should be rare. There is no fallback to SQLite, because two write paths mean two sets of bugs. A participant's answer gets an `error` with code `unavailable` and the page keeps the answer for a retry. "Next" and "End" are refused with a 503 if the flush cannot complete. The host sees a "storage unavailable" banner.
 
 **Ending a session** runs in this order: close the open question in Redis, final flush, write its `closed_at`, set `status = 'ended'` and `end_time`, delete the `pollan:live:*` keys. If the flush fails, nothing changes and the session stays running. Because the keys are deleted last, repeating `end-session` after an interruption is always safe.
 
@@ -295,7 +295,7 @@ Authenticated calls send `Authorization: Bearer <token>`. Request and response b
 - `attendance.csv`, one row per participant: `email, first_name, last_name, status` (`present` or `absent`), `responded, question_total`. No score: attendance and scores are kept apart.
 - `scores.csv`, one row per participant in `scores`: `email, first_name, last_name, score, scored_total`.
 
-**Server.** `POST /server/stop` (host, or loopback) answers 202 `{stopping: true}` and then shuts down: final flush, stop the app, stop Redis. It does **not** end a running session; the session stays `running` and the next `start` resumes it. Ctrl+C does the same. The host page warns before stopping while a session runs.
+**Server.** `POST /server/stop` (host, or loopback) answers 202 `{stopping: true}` and then shuts down: final flush, stop the app, then stop Redis if `start --start-redis` started it. It does **not** end a running session; the session stays `running` and the next `start` resumes it. Ctrl+C does the same. The host page warns before stopping while a session runs.
 
 ## Websockets
 
@@ -343,13 +343,13 @@ Close codes: 4400 bad first message, 4401 unauthorized, 4403 forbidden (wrong ro
 
 | Command | Does |
 |---|---|
-| `start` | Checks, in this order and before launching anything, the configuration, the database version and that `redis_port` is free, and exits 1 naming the problem. Then starts Redis and the app in the foreground, prints the address (and that it runs on the defaults when `config.toml` is missing), and resumes a session left running by a crash. Ctrl+C shuts down gracefully, as `POST /server/stop` does, leaving a running session to resume |
+| `start [-r/--start-redis]` | Checks, in this order and before launching anything, the configuration, the database version, and Redis: without `--start-redis`, that a Redis answers PING on `redis_port`; with it, that `redis_port` is free. It exits 1 naming the problem (without the flag, the message suggests `--start-redis`). Then starts Redis (with `--start-redis` only) and the app in the foreground, prints the address (and that it runs on the defaults when `config.toml` is missing), and resumes a session left running by a crash. Ctrl+C shuts down gracefully, as `POST /server/stop` does, leaving a running session to resume |
 | `seed` | Loads the JSON in `seed/`: participants `p01@example.test` to `p30@example.test` (password `pollan-demo`), two groups of 20 and 10 of them, and a sample poll with one question of each type. Skips what already exists, so it can be run twice |
 | `reset [--yes]` | Wipes SQLite and Redis after asking "Delete all data? [y/N]" (`--yes` skips the question; any answer but `y` or `yes` does nothing and exits 0). It leaves an empty database with the schema in place and empties `data/redis/`. Refuses while the server is running |
 | `create-host EMAIL --first FIRST --last LAST` | Asks for the password twice, hidden, and creates the host. The email and password follow the same rules as registration, and an email already registered is refused. Refuses if a host already exists |
 | `simulate [--participants N]` | Signs in as N seeded participants (default 20, at most 30: `p01` to `pN`) through the real HTTP API and websockets, answers each question with a random valid submission after 0.5 to 5 seconds, and exits when the session ends. Refuses if no session is running |
 | `end-session` | Ends the running session and keeps the server up (calls the server). Prints "no session running" and succeeds if there is none |
-| `end-server` | Stops the server and Redis (calls the server) |
+| `end-server` | Stops the server, and Redis if `start --start-redis` started it (calls the server) |
 
 Run as `python -m src <command>`. Exit codes: 0 success, 1 failure, 2 bad arguments. Errors are one sentence on stderr. `end-session`, `end-server` and `simulate` print "server is not running" and exit 1 when there is no server to call. They call `http://127.0.0.1:<port>`, with `port` from the configuration. The server is running when `GET /info` answers there.
 
@@ -401,7 +401,7 @@ Python 3.11 or newer (Raspberry Pi OS Bookworm ships 3.11). `requirements.txt` h
 - **`tests/api/`.** For every row of every endpoint table: one success case, and one case per listed error.
 - **`tests/cli/`.** Each command's arguments, output and exit codes.
 - **`tests/logic/`.** Rules 1 to 10; each question type's limits at their boundaries; submission validation and tallies; the order of the close and end steps; resuming after a crash; Redis failures, using a fake Redis that raises.
-- **Real Redis.** One opt-in test marked `redis`, outside the default run.
+- **Real Redis.** Opt-in tests marked `redis`, outside the default run: `start --start-redis`, and `start` with a Redis already running.
 
 **Seams the tests use.** These are the only internal names the tests rely on; everything else is reached through HTTP, the websockets and the CLI.
 
@@ -410,7 +410,7 @@ Python 3.11 or newer (Raspberry Pi OS Bookworm ships 3.11). `requirements.txt` h
 - `src.storage.sqlite.connect(path) -> sqlite3.Connection`, with the settings from *Storage*.
 - `src.cli.main(argv) -> int`, the exit code. The data folder is `POLLAN_DATA_DIR`, or `data/` when that is unset. Passwords are read with `getpass.getpass`, and confirmations with `input`.
 - A token's stored hash is the hex SHA-256 of the token string.
-- `POST /server/stop` answers, then calls `app.state.request_stop()`, which whoever runs uvicorn sets: `start` sets it to stop uvicorn (whose shutdown runs the final flush) and Redis; tests set their own.
+- `POST /server/stop` answers, then calls `app.state.request_stop()`, which whoever runs uvicorn sets: `start` sets it to stop uvicorn (whose shutdown runs the final flush), and then Redis if it started it; tests set their own.
 
 ## Pages
 

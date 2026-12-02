@@ -4,4 +4,4 @@
 
 **Why:** a pid file and signals are POSIX-shaped and behave differently on Windows. Calling the server works the same on every OS, and the logic lives once, in the server. The web interface needs these endpoints anyway.
 
-**Consequence:** the repo starts Redis itself as a child of `start` and stops it during shutdown. Redis does not run natively on Windows (it needs WSL or similar), so Windows is a convenience, not a target.
+**Consequence:** Redis has no pid file either. Either it is managed outside Pollan (the default: `start` uses the Redis already running on `redis_port` and leaves it running), or `start --start-redis` runs it as a child and stops it during shutdown. Redis does not run natively on Windows (it needs WSL or similar), so Windows is a convenience, not a target.

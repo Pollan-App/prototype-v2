@@ -13,9 +13,9 @@ Pollan: a LAN polling server (FastAPI + SQLite + Redis) for a Raspberry Pi. Ever
 ## Commands
 
 ```sh
-.venv/bin/pytest                          # default run, excludes the real-Redis test
+.venv/bin/pytest                          # default run, excludes the real-Redis tests
 .venv/bin/pytest tests/api/test_auth.py   # one area
-.venv/bin/pytest -m redis                 # opt-in test with a real redis-server
+.venv/bin/pytest -m redis                 # opt-in tests with a real redis-server
 .venv/bin/python -m src <command>         # the CLI: start, seed, reset, create-host, simulate, end-session, end-server
 ```
 
@@ -80,4 +80,4 @@ The tests import exactly these names; their signatures are fixed by the spec's *
 - Redis replies may be `bytes` or `str` depending on the client; read them through `keys.text()`.
 - SQLite work from async code goes through one of two thread pools: `api.accounts.in_db` (FastAPI's, for requests, including slow argon2 sign-ins) or `storage.sqlite.run` (the live path: answers, the flush, session changes). Keep the live path off FastAPI's pool so sign-ins never stall answers.
 - Whatever changes the running session (start, next, end, flush) holds `app.state.flush_lock`. Answers do not; they `WATCH` the state hash so nothing is written after a question closes.
-- `redis-server` runs in its own process session so Ctrl+C reaches Pollan's final flush before Redis stops; `stop_redis` stops it. A `kill -9` of Pollan leaves Redis running.
+- `start` uses the Redis already on `redis_port` and never stops it; only `start --start-redis` runs `redis-server` as a child. That child runs in its own process session so Ctrl+C reaches Pollan's final flush before Redis stops; `stop_redis` stops it. A `kill -9` of Pollan leaves it running.

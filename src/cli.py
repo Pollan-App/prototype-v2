@@ -27,7 +27,7 @@ from src.config import load_config
 from src.errors import ConfigError, Conflict, PollanError, SchemaVersionError
 from src.logic import accounts, polls
 from src.logic.questions import REGISTRY
-from src.storage.redis import start_redis, stop_redis
+from src.storage.redis import redis_answers, start_redis, stop_redis
 from src.storage.sqlite import connect, init_db, wipe
 
 SEED_DIR = Path(__file__).resolve().parents[1] / "seed"
@@ -59,8 +59,9 @@ def _parser():
     parser = argparse.ArgumentParser(prog="python -m src", description="Pollan, a LAN polling server.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
-    start = commands.add_parser("start", help="start the server")
-    start.add_argument("-r", "--start-redis", action="store_true", help="start redis alongside the server")
+    start = commands.add_parser("start", help="start the server, using the Redis already running on redis_port")
+    start.add_argument("-r", "--start-redis", action="store_true",
+                       help="run redis-server alongside the server, and stop it when the server stops")
     commands.add_parser("seed", help="load the demo data")
 
     reset = commands.add_parser("reset", help="delete all data")
@@ -133,16 +134,18 @@ def _start(args):
     data_dir = _data_dir()
     config = _load_config()
     init_db(data_dir / "pollan.db")
-    if not _port_is_free(config.redis_port):
-        return _fail(f"redis_port {config.redis_port} is already in use; is Pollan already running?")
+    if args.start_redis and not _port_is_free(config.redis_port):
+        return _fail(f"redis_port {config.redis_port} is already in use; is Pollan already running? "
+                     "To use the Redis running there, start without --start-redis")
+    if not args.start_redis and not redis_answers(config.redis_port):
+        return _fail(f"no Redis answers on redis_port {config.redis_port}; start one, or pass --start-redis")
 
-    redis_process = None
-    if args.start_redis:
-        redis_process = start_redis(data_dir, config.redis_port)
+    # a Redis that Pollan did not start is left running when Pollan stops
+    redis_process = start_redis(data_dir, config.redis_port) if args.start_redis else None
     try:
         served = _serve(config, data_dir)
     finally:
-        if redis_process:
+        if redis_process is not None:
             stop_redis(redis_process)
     return 0 if served else _fail("the server could not start")
 

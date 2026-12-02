@@ -1,4 +1,5 @@
-"""The redis-server child process that `start` runs (spec: *Storage*, ADR 0002)."""
+"""The redis-server child process that `start --start-redis` runs, and the check for one already
+running (spec: *Storage*, *Command line*, ADR 0002)."""
 
 import subprocess
 import time
@@ -36,6 +37,16 @@ def start_redis(data_dir, port):
         stop_redis(process)
         raise
     return process
+
+
+def redis_answers(port):
+    """Whether a Redis on this machine answers PING on `port`."""
+    try:
+        with redis.Redis(host="127.0.0.1", port=port, socket_timeout=1, socket_connect_timeout=1,
+                         retry=None) as client:
+            return bool(client.ping())
+    except redis.RedisError:
+        return False
 
 
 def _wait_for_ping(process, port, log):
