@@ -1,10 +1,10 @@
-const auth = makeAuth('pollan.student', 'user');
+const auth = makeAuth('pollan.participant', 'participant');
 const app = $('#app');
 const fp = fingerprint();
 const LOBBY_EVERY = 2000;  // ms between "is there a session for me?" checks while waiting
 
-// what the page is showing: the session it is in, the open question and this student's saved answer
-const S = { user: null, sid: null, group: null, msg: null, saved: null, editing: false, ended: false, input: null };
+// what the page is showing: the session it is in, the open question and this participant's saved answer
+const S = { account: null, sid: null, group: null, msg: null, saved: null, editing: false, ended: false, input: null, blocked: false };
 let ws = null, lobbyTimer = null;
 
 $('#logout').onclick = () => auth.logout();
@@ -17,7 +17,7 @@ function setStatus(text, cls = '') {
 }
 
 function whoLine() {
-  return h('div', { class: 'mute small' }, `Signed in as ${S.user.name}`, S.group ? ` · ${S.group}` : '');
+  return h('div', { class: 'mute small' }, `Signed in as ${fullName(S.account)}`, S.group ? ` · ${S.group}` : '');
 }
 
 // ---- waiting and finished screens ----
@@ -44,22 +44,39 @@ async function lobby() {
   clearTimeout(lobbyTimer);
   S.sid = null; S.msg = null;
   try {
-    const cur = await auth.api('/sessions/current');
-    if (cur.session_id) { S.ended = false; S.group = cur.group_name; return join(cur.session_id); }
+    const { session } = await auth.api('/sessions/current');
+    if (session) {
+      S.ended = false; S.group = session.group_name;
+      if (session.allowed) return join(session.session_id);
+      notInGroupScreen();
+      lobbyTimer = setTimeout(lobby, LOBBY_EVERY);  // the host may still add them, or start another session
+      return;
+    }
   } catch { /* the server is restarting: try again shortly */ }
   waitingScreen();
   lobbyTimer = setTimeout(lobby, LOBBY_EVERY);
 }
 
+function notInGroupScreen() {
+  show(h('div', { class: 'phone' }, whoLine(),
+    h('div', { class: 'center' },
+      h('div', { class: 'big', 'aria-hidden': 'true' }, '⚠'), h('h1', {}, 'You’re not in this session’s group'),
+      h('p', { class: 'mute' }, 'Ask your host to add you. This page keeps checking by itself.')),
+    h('button', { class: 'btn', onclick: () => auth.logout() }, 'Sign out')));
+}
+
 function join(sid) {
-  S.sid = sid;
+  S.sid = sid; S.blocked = false;
   betweenScreen('Joining the session…');
-  ws = auth.socket(`/ws/session/${sid}`, { fingerprint: fp });
+  ws = auth.socket('/ws/session/current', { fingerprint: fp });
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'question') question(msg);
     else if (msg.type === 'answer_ack') saved(msg);
-    else if (msg.type === 'error') setStatus(errorText[msg.code] || msg.detail, msg.code === 'question_closed' ? 'bad' : 'warn');
+    else if (msg.type === 'error') {
+      if (msg.code === 'device_blocked') S.blocked = true;  // the socket closes with 4403 next
+      setStatus(errorText[msg.code] || msg.detail, msg.code === 'question_closed' ? 'bad' : 'warn');
+    }
     else if (msg.type === 'session_ended') S.ended = true;
   };
   ws.onclose = (e) => {
@@ -68,7 +85,7 @@ function join(sid) {
     if (e.code === 4403) {
       return show(h('div', { class: 'phone' }, whoLine(), h('div', { class: 'center' },
         h('div', { class: 'big', 'aria-hidden': 'true' }, '⚠'), h('h1', {}, 'You can’t join this session'),
-        h('p', { class: 'mute' }, e.reason || 'This device is already signed in as another student.'))));
+        h('p', { class: 'mute' }, e.reason || (S.blocked ? errorText.device_blocked : 'You’re not in this session’s group.')))));
     }
     if (S.ended || e.code === 4410 || e.code === 4404) { S.ended = S.ended || e.code === 4410; return lobby(); }
     betweenScreen('Connection lost, reconnecting…');  // the server restarted, or the Wi-Fi dropped
@@ -78,18 +95,17 @@ function join(sid) {
 
 const errorText = {
   question_closed: 'Too late: that question is closed.',
-  bad_submission: 'That answer isn’t valid for this question.',
-  not_member: 'You’re not in this session’s group.',
-  device_blocked: 'This device has already answered as another student.',
-  bad_fingerprint: 'Your browser didn’t send a device check. Reload the page.',
+  invalid_submission: 'That answer isn’t valid for this question.',
+  unavailable: 'The server couldn’t save your answer. It’s still here: try again.',
+  device_blocked: 'This device has already answered as another participant.',
 };
 
 // ---- one input per question type: input(q, mine, changed) returns { node, read() }, and read() returns
-// { submission } for the server or { error } for the student. Add a type here and in qtypes.py. ----
+// { submission } for the server or { error } for the participant. Add a type here and in src/logic/questions/. ----
 
 function choices(q, mine, changed) {
   const multi = q.type === 'msq';
-  let picked = new Set(Array.isArray(mine) ? mine : []);
+  let picked = new Set(Array.isArray(mine) ? mine : Number.isInteger(mine) ? [mine] : []);  // mcq saves one index, msq a list
   const letter = (i) => q.options.length <= 26 ? String.fromCharCode(65 + i) : String(i + 1);
   const buttons = q.options.map((text, i) => h('button', {
     class: 'choice', type: 'button', 'aria-pressed': String(picked.has(i)),
@@ -105,8 +121,9 @@ function choices(q, mine, changed) {
     node: h('div', { class: 'stack' }, multi ? h('div', { class: 'mute small' }, 'Choose all that apply.') : '',
       h('div', { class: 'choices' + (multi ? ' multi' : ''), role: 'group', 'aria-label': 'Options' }, buttons)),
     read() {
-      const submission = [...picked].sort((a, b) => a - b);
-      return submission.length ? { submission } : { error: 'Pick an option first.' };
+      const sorted = [...picked].sort((a, b) => a - b);
+      if (!sorted.length) return { error: 'Pick an option first.' };
+      return { submission: multi ? sorted : sorted[0] };
     },
   };
 }
@@ -119,8 +136,8 @@ function freeResponse(q, mine) {
 
 // min on the left, max on the right, plus a number box for anyone who cannot use a slider
 function slider(q, mine) {
-  const [lo, hi] = q.options;
-  let value = Array.isArray(mine) ? mine[0] : Math.round((lo + hi) / 2);
+  const lo = q.min, hi = q.max;
+  let value = Number.isInteger(mine) ? mine : Math.round((lo + hi) / 2);
   const range = h('input', { type: 'range', min: lo, max: hi, step: 1, value, 'aria-label': `Slider from ${lo} to ${hi}` });
   const typed = h('input', { type: 'number', min: lo, max: hi, step: 1, value, id: 'typed', inputmode: 'numeric' });
   range.oninput = () => { value = Number(range.value); typed.value = value; typed.classList.remove('invalid'); };
@@ -135,19 +152,20 @@ function slider(q, mine) {
     node: h('div', { class: 'stack' },
       h('div', { class: 'slider-row' }, h('strong', { class: 'end' }, lo), range, h('strong', { class: 'end' }, hi)),
       h('div', { class: 'slider-type' }, h('label', { for: 'typed' }, 'Or type a number:'), typed, h('span', { class: 'mute' }, `(${lo} to ${hi})`))),
-    read: () => value === null ? { error: `Enter a whole number from ${lo} to ${hi}.` } : { submission: [value] },
+    read: () => value === null ? { error: `Enter a whole number from ${lo} to ${hi}.` } : { submission: value },
   };
 }
 
+// q.options is [{index, text}] in the session's shuffled order; the answer is the list of `index` values.
 // blocks you drag into order; the arrow buttons do the same thing from the keyboard or a screen reader.
 // The held block eases after the pointer and grows; the rest shrink back a little and glide out of its way.
 function orderList(q, mine) {
-  let ordered = Array.isArray(mine) ? [...mine] : [...q.ids];
+  let ordered = Array.isArray(mine) ? [...mine] : q.options.map(o => o.index);
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ease = 'cubic-bezier(.2, .8, .2, 1)';
   const list = h('div', { class: 'blocks' });
   const slot = h('div', { class: 'slot', 'aria-hidden': 'true' });  // dashed outline where the held block will land
-  const label = (id) => q.options[q.ids.indexOf(id)];
+  const label = (id) => orderLabel(q, id);
   const blocksInList = () => [...list.querySelectorAll(':scope > .block')];
 
   const parts = new Map();  // id -> its block and the pieces that change
@@ -270,11 +288,14 @@ function orderList(q, mine) {
 
 const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList };
 
+const orderLabel = (q, index) => q.options.find(o => o.index === index).text;
+
 // The saved answer in words, for the "Answer sent" screen.
 function answerText(q, mine) {
   if (q.type === 'frq') return mine;
-  if (q.type === 'slider') return String(mine[0]);
-  if (q.type === 'order') return mine.map(id => q.options[q.ids.indexOf(id)]).join('  →  ');
+  if (q.type === 'slider') return String(mine);
+  if (q.type === 'order') return mine.map(i => orderLabel(q, i)).join('  →  ');
+  if (q.type === 'mcq') return q.options[mine];
   return mine.map(i => q.options[i]).join(', ');
 }
 
@@ -282,9 +303,9 @@ function answerText(q, mine) {
 
 function question(msg) {
   const same = S.msg && S.msg.question.question_id === msg.question.question_id;
-  S.msg = msg; S.group = msg.group_name;
+  S.msg = msg; S.group = msg.session.group_name;
   if (same && S.editing) return;  // a resend of the same question: keep what they are typing
-  S.saved = msg.your_answer;
+  S.saved = msg.saved;
   S.editing = S.saved === null;
   render();
 }
@@ -331,17 +352,17 @@ function submit() {
 
 // ---- signing in ----
 
-function start(user) {
-  S.user = user;
+function start(account) {
+  S.account = account;
   $('#logout').hidden = false;
   lobby();
 }
 
-function signIn() { show(signInForm(auth, 'user', start, register)); }
+function signIn() { show(signInForm(auth, 'participant', start, register)); }
 function register() { show(registerForm(auth, start, signIn)); }
 
 showAddress('Network');
 (async () => {
-  const user = await auth.user();
-  if (user) start(user); else signIn();
+  const account = await auth.account();
+  if (account) start(account); else signIn();
 })();

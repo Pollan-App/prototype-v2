@@ -431,4 +431,4 @@ The pages are a starting point, and these changes bring them in line with the sp
 
 ## Later, not now
 
-Guest join by name only. A results screen and a "reveal answer" button for participants. Editing the configuration from the web interface. Dividing attendance by the questions actually opened, for sessions ended early. Excel export. Login rate limiting. A dedicated device-fingerprint library. A proper question builder in the host interface. Account changes (name, email, password) and what they mean for old results. Real schema migrations once there is data worth keeping. A SQLite-only mode, to be tested in its own branch. A clock check for the Pi, to be tested on the hardware: it has no battery-backed clock, and with no internet it restarts at the time it was switched off, so an RTC module or a warning at `start` may be needed. Network naming (DNS on the router) is handled outside this repo.
+Deferred features are tracked in [TODO.md](../TODO.md) under *Later, not now*. Until one is moved into this spec, it is out of scope.
