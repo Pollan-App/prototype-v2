@@ -59,7 +59,8 @@ def _parser():
     parser = argparse.ArgumentParser(prog="python -m src", description="Pollan, a LAN polling server.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
-    commands.add_parser("start", help="start Redis and the server")
+    start = commands.add_parser("start", help="start the server")
+    start.add_argument("-r", "--start-redis", action="store_true", help="start redis alongside the server")
     commands.add_parser("seed", help="load the demo data")
 
     reset = commands.add_parser("reset", help="delete all data")
@@ -135,11 +136,14 @@ def _start(args):
     if not _port_is_free(config.redis_port):
         return _fail(f"redis_port {config.redis_port} is already in use; is Pollan already running?")
 
-    redis_process = start_redis(data_dir, config.redis_port)
+    redis_process = None
+    if args.start_redis:
+        redis_process = start_redis(data_dir, config.redis_port)
     try:
         served = _serve(config, data_dir)
     finally:
-        stop_redis(redis_process)
+        if redis_process:
+            stop_redis(redis_process)
     return 0 if served else _fail("the server could not start")
 
 
