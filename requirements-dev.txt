@@ -1,5 +1,6 @@
+# What runs the tests, on top of requirements.txt.
 -r requirements.txt
-fakeredis
-httpx2
-openpyxl
-pytest
+pytest>=8.0
+httpx2>=2.0
+fakeredis>=2.23
+pytest-timeout>=2.3

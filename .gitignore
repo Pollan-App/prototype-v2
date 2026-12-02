@@ -1,7 +1,9 @@
 .venv/
-pollan.db*
-exports/
-redis-data/
 __pycache__/
 .pytest_cache/
-dump.rdb
+
+# runtime state: data/ is tracked for config.example.toml only
+data/*
+!data/config.example.toml
+
+.direnv/
