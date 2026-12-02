@@ -160,7 +160,8 @@ def test_mcq_tally(client, host_headers, live, people):
     _, poll = live
     answer_all(client, poll, 1, people, [1, 1, 2])
     tally = latest_results(client, host_headers, lambda m: m["responded"] == 3)["tally"]
-    assert tally == {"labels": ["3", "4", "5"], "counts": [0, 2, 1], "correct": [1]}
+    assert tally == {"labels": ["3", "4", "5"], "counts": [0, 2, 1], "correct": [1],
+                     "mean_credit": pytest.approx(2 / 3)}
 
 
 def test_msq_tally_counts_each_ticked_option(client, host_headers, live, people):
@@ -168,14 +169,16 @@ def test_msq_tally_counts_each_ticked_option(client, host_headers, live, people)
     go_to(client, host_headers, 2)
     answer_all(client, poll, 2, people, [[0, 2], [0], [1, 2]])
     tally = latest_results(client, host_headers, lambda m: m["responded"] == 3)["tally"]
-    assert tally == {"labels": ["2", "3", "4"], "counts": [2, 1, 2], "correct": [0, 2]}
+    # credits 1, 0.5 (one of two correct options) and 0 (one right and one wrong cancel out)
+    assert tally == {"labels": ["2", "3", "4"], "counts": [2, 1, 2], "correct": [0, 2],
+                     "mean_credit": pytest.approx(0.5)}
 
 
 def test_mcq_tally_without_correct(client, host_headers, people):
     _, poll = start_session(client, host_headers, [{"type": "mcq", "prompt": "Opinion?", "options": ["Yes", "No"]}])
     answer_all(client, poll, 1, people[:1], [0])
     tally = latest_results(client, host_headers, lambda m: m["responded"] == 1)["tally"]
-    assert tally["correct"] == []
+    assert tally == {"labels": ["Yes", "No"], "counts": [1, 0], "correct": []}  # not scored: no mean_credit
 
 
 def test_frq_tally_groups_alike_answers_and_lists_the_latest(client, host_headers, live, people):
@@ -207,13 +210,14 @@ def test_slider_tally_lists_chosen_values_in_order(client, host_headers, live, p
     go_to(client, host_headers, 4)
     answer_all(client, poll, 4, people, [21, 3, 21])
     tally = latest_results(client, host_headers, lambda m: m["responded"] == 3)["tally"]
-    assert tally == {"values": [[3, 1], [21, 2]], "correct": 21}
+    assert tally == {"values": [[3, 1], [21, 2]], "correct": 21, "mean_credit": pytest.approx(2 / 3)}
 
 
 def test_slider_tally_without_correct(client, host_headers, people):
     _, poll = start_session(client, host_headers, [{"type": "slider", "prompt": "Rate", "min": 1, "max": 5}])
     answer_all(client, poll, 1, people[:1], [4])
-    assert latest_results(client, host_headers, lambda m: m["responded"] == 1)["tally"]["correct"] is None
+    tally = latest_results(client, host_headers, lambda m: m["responded"] == 1)["tally"]
+    assert tally == {"values": [[4, 1]], "correct": None}  # not scored: no mean_credit
 
 
 def test_order_tally_is_the_mean_position_of_each_option(client, host_headers, live, people):
@@ -221,7 +225,9 @@ def test_order_tally_is_the_mean_position_of_each_option(client, host_headers, l
     go_to(client, host_headers, 5)
     answer_all(client, poll, 5, people[:2], [[0, 1, 2], [0, 2, 1]])
     tally = latest_results(client, host_headers, lambda m: m["responded"] == 2)["tally"]
-    assert tally == {"labels": ["O(1)", "O(log n)", "O(n)"], "mean_position": [1, 2.5, 2.5]}
+    # credits 1 and 1/3 (only O(1) in its place)
+    assert tally == {"labels": ["O(1)", "O(log n)", "O(n)"], "mean_position": [1, 2.5, 2.5],
+                     "mean_credit": pytest.approx(2 / 3)}
 
 
 def test_a_replaced_response_counts_once(client, host_headers, live, people):

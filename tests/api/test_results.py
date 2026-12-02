@@ -112,10 +112,15 @@ def test_summary_questions_part(client, host_headers, ended):
         (4, "slider", True, 1), (5, "order", True, 2), (6, "mcq", True, 1)]
     assert [q["question_id"] for q in qs] == [q["question_id"] for q in poll["questions"]]
     assert qs[0]["prompt"] == "2+2?"
+    # every scored question's tally has mean_credit, the unrounded average credit of its responses
+    mean_credits = [q["tally"].pop("mean_credit", "none") for q in qs]
+    assert mean_credits == [pytest.approx(2 / 3), pytest.approx(0.75), "none", pytest.approx(1),
+                            pytest.approx(2 / 3), "none"]  # msq: 1 and 0.5; order: 1 and 1/3
     assert qs[0]["tally"] == {"labels": ["3", "4"], "counts": [1, 2], "correct": [1]}
     assert qs[1]["tally"] == {"labels": ["2", "3", "4"], "counts": [2, 0, 1], "correct": [0, 2]}
     assert qs[3]["tally"] == {"values": [[21, 1]], "correct": 21}
     assert qs[4]["tally"] == {"labels": ["O(1)", "O(log n)", "O(n)"], "mean_position": [2, 2, 2]}
+    assert qs[5]["tally"] == {"labels": ["Yes", "No"], "counts": [1, 0], "correct": []}
     assert sorted(g["text"] for g in qs[2]["tally"]["groups"]) == ["=SUM(A1)", "Hi"]
 
 
@@ -157,7 +162,7 @@ def test_attendance_divides_by_every_question_even_when_ended_early(make_client,
     assert s["attendance"]["present"] == []  # Abe answered 2 of 6, under half
     assert [q["opened"] for q in s["questions"]] == [True, True, False, False, False, False]
     assert s["questions"][2]["responded"] == 0
-    assert s["questions"][3]["tally"] == {"values": [], "correct": 21}
+    assert s["questions"][3]["tally"] == {"values": [], "correct": 21, "mean_credit": None}
 
 
 def test_a_session_with_no_group_has_no_absentees(client, host_headers, make_participant):
@@ -170,25 +175,27 @@ def test_a_session_with_no_group_has_no_absentees(client, host_headers, make_par
 
 
 def test_scores(client, host_headers, ended):
+    """A score is the sum of credits, unrounded. Ben: mcq 0, msq 0.5 (one of two correct options), order 1/3
+    (only the middle item in place)."""
     session_id, _ = ended
     scores = summary(client, host_headers, session_id)["scores"]
     assert scores["scored_total"] == 4  # mcq, msq, slider and order; not the frq or the mcq without correct
     assert scores["participants"] == [
-        {"email": "abe@example.test", "first_name": "Abe", "last_name": "Adams", "score": 4},
-        {"email": "ben@example.test", "first_name": "Ben", "last_name": "Brown", "score": 0},
-        {"email": "cy@example.test", "first_name": "Cy", "last_name": "Cole", "score": 1},
-        {"email": "dee@example.test", "first_name": "Dee", "last_name": "Diaz", "score": 0}]
+        {"email": "abe@example.test", "first_name": "Abe", "last_name": "Adams", "score": pytest.approx(4)},
+        {"email": "ben@example.test", "first_name": "Ben", "last_name": "Brown", "score": pytest.approx(5 / 6)},
+        {"email": "cy@example.test", "first_name": "Cy", "last_name": "Cole", "score": pytest.approx(1)},
+        {"email": "dee@example.test", "first_name": "Dee", "last_name": "Diaz", "score": pytest.approx(0)}]
 
 
 def test_scores_do_not_affect_attendance(make_client, host, make_participant):
-    """Ben scores 0 and is present; under `fraction`, Cy scores 1 and is absent."""
+    """Under `fraction`, Ben scores 5/6 and is present, and Cy scores more, 1, and is absent."""
     c = make_client(participation__mode="fraction", participation__min_fraction=0.5)
     h = headers_for(c)
     session_id, _ = run(c, h, make_participant)
     s = summary(c, h, session_id)
     scores = {p["email"]: p["score"] for p in s["scores"]["participants"]}
     present = {p["email"] for p in s["attendance"]["present"]}
-    assert scores["ben@example.test"] == 0 and "ben@example.test" in present
+    assert scores["ben@example.test"] == pytest.approx(5 / 6) and "ben@example.test" in present
     assert scores["cy@example.test"] == 1 and "cy@example.test" not in present
 
 
@@ -241,16 +248,16 @@ def test_results_csv(client, host_headers, ended):
     assert f"pollan-{session_id}-{SLUG}-results.csv" in r.headers["content-disposition"]
     rows = read_csv(r)
     assert list(rows[0]) == ["session_id", "position", "type", "prompt", "email", "first_name", "last_name",
-                             "response", "correct", "timestamp"]
-    got = [(row["position"], row["email"], row["response"], row["correct"]) for row in rows]
+                             "response", "credit", "timestamp"]
+    got = [(row["position"], row["email"], row["response"], row["credit"]) for row in rows]
     assert got == [
-        ("1", "abe@example.test", "4", "yes"), ("1", "ben@example.test", "3", "no"),
-        ("1", "cy@example.test", "4", "yes"),
-        ("2", "abe@example.test", "2; 4", "yes"), ("2", "ben@example.test", "2", "no"),
+        ("1", "abe@example.test", "4", "1.00"), ("1", "ben@example.test", "3", "0.00"),
+        ("1", "cy@example.test", "4", "1.00"),
+        ("2", "abe@example.test", "2; 4", "1.00"), ("2", "ben@example.test", "2", "0.50"),
         ("3", "abe@example.test", "Hi", ""), ("3", "ben@example.test", "'=SUM(A1)", ""),
-        ("4", "abe@example.test", "21", "yes"),
-        ("5", "abe@example.test", "O(1) > O(log n) > O(n)", "yes"),
-        ("5", "ben@example.test", "O(n) > O(log n) > O(1)", "no"),
+        ("4", "abe@example.test", "21", "1.00"),
+        ("5", "abe@example.test", "O(1) > O(log n) > O(n)", "1.00"),
+        ("5", "ben@example.test", "O(n) > O(log n) > O(1)", "0.33"),
         ("6", "abe@example.test", "Yes", ""),
     ]
     assert all(row["session_id"] == str(session_id) for row in rows)
@@ -278,8 +285,8 @@ def test_scores_csv(client, host_headers, ended):
     rows = read_csv(r)
     assert list(rows[0]) == ["email", "first_name", "last_name", "score", "scored_total"]
     assert [(row["email"], row["score"], row["scored_total"]) for row in rows] == [
-        ("abe@example.test", "4", "4"), ("ben@example.test", "0", "4"),
-        ("cy@example.test", "1", "4"), ("dee@example.test", "0", "4")]
+        ("abe@example.test", "4.00", "4"), ("ben@example.test", "0.83", "4"),
+        ("cy@example.test", "1.00", "4"), ("dee@example.test", "0.00", "4")]
 
 
 def test_scores_csv_without_scored_questions_is_409(client, host_headers):

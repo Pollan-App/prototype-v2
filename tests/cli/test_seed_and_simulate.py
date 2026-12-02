@@ -43,7 +43,7 @@ def test_seed_loads_a_sample_poll_with_every_type(client, run_cli, host_headers)
     polls = client.get("/polls", headers=host_headers).json()
     assert len(polls) == 1
     poll = client.get(f"/polls/{polls[0]['poll_id']}", headers=host_headers).json()
-    assert {q["type"] for q in poll["questions"]} == {"mcq", "msq", "frq", "slider", "order"}
+    assert {q["type"] for q in poll["questions"]} == {"mcq", "msq", "frq", "slider", "order", "fib"}
 
 
 def test_seed_twice_changes_nothing(client, run_cli, host_headers):
