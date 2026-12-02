@@ -1,4 +1,4 @@
-"""Question definitions: the five types, their limits and how bad ones are reported
+"""Question definitions: the six types, their limits and how bad ones are reported
 (spec: *Question types*, *Limits*, *Invalid definitions*)."""
 
 import pytest
@@ -11,6 +11,7 @@ OK = {
     "frq": {"type": "frq", "prompt": "Say"},
     "slider": {"type": "slider", "prompt": "Rate", "min": 0, "max": 10, "correct": 5},
     "order": {"type": "order", "prompt": "Rank", "options": ["A", "B"]},
+    "fib": {"type": "fib", "prompt": "A ___ is LIFO; a ___ is FIFO.", "correct": [["stack"], ["queue", "line"]]},
 }
 
 
@@ -45,6 +46,17 @@ def q(base, **changes):
     q("mcq", options=["a", "A"]),                       # duplicates are case-sensitive
     q("frq", prompt="x" * 2000),
     q("mcq", prompt="Is $x^2$ `code`?"),                # prompts are plain text, rendered later
+    q("fib"),
+    q("fib", correct=...),                              # not scored
+    q("fib", prompt="for i in ___(3):", correct=[["range"]]),           # a blank inside code
+    q("fib", prompt="```\nx = ___\n```\nand ___", correct=[["1"], ["2"]]),
+    q("fib", prompt="Only ______ here", correct=[["one"]]),             # a long run is one blank
+    q("fib", prompt="my_var, _x_y_ and __ are not blanks: ___", correct=[["one"]]),
+    q("fib", prompt=" ".join(["___"] * 10), correct=[["x"]] * 10),      # 10 blanks
+    q("fib", correct=[[str(i) for i in range(20)], ["queue"]]),         # 20 spellings
+    q("fib", correct=[["x" * 128], ["queue"]]),
+    q("fib", correct=[["  " + "x" * 128 + "  "], ["queue"]]),           # 128 after trimming
+    q("fib", correct=[["stack", "Stack"], ["a b", "a  b"]]),            # case and inner spacing differ
 ])
 def test_valid_definitions_are_accepted(client, host_headers, question):
     r = post(client, host_headers, [question])
@@ -121,6 +133,28 @@ INVALID = [
     (q("slider", correct=11), "correct"),
     (q("slider", correct=-1), "correct"),
     (q("slider", correct=5.5), "correct"),
+    # fib: blanks in the prompt
+    (q("fib", prompt="No blank here", correct=...), "prompt"),
+    (q("fib", prompt="Only __ two underscores", correct=...), "prompt"),
+    (q("fib", prompt="my_var and _x_y_", correct=...), "prompt"),
+    (q("fib", prompt=" ".join(["___"] * 11), correct=...), "prompt"),
+    (q("fib", prompt="", correct=...), "prompt"),
+    # fib: correct, one list of spellings per blank
+    (q("fib", correct="stack"), "correct"),
+    (q("fib", correct={"0": ["stack"]}), "correct"),
+    (q("fib", correct=[]), "correct"),                           # only an omitted correct means unscored
+    (q("fib", correct=[["stack"]]), "correct"),                   # 2 blanks, 1 list
+    (q("fib", correct=[["stack"], ["queue"], ["heap"]]), "correct"),
+    (q("fib", correct=[["stack"], "queue"]), "correct[1]"),
+    (q("fib", correct=[["stack"], []]), "correct[1]"),
+    (q("fib", correct=[[str(i) for i in range(21)], ["queue"]]), "correct[0]"),
+    (q("fib", correct=[["stack"], [""]]), "correct[1][0]"),
+    (q("fib", correct=[["stack"], ["   "]]), "correct[1][0]"),
+    (q("fib", correct=[["stack"], ["queue", 5]]), "correct[1][1]"),
+    (q("fib", correct=[["stack"], ["queue", None]]), "correct[1][1]"),
+    (q("fib", correct=[["x" * 129], ["queue"]]), "correct[0][0]"),
+    (q("fib", correct=[["stack", " stack "], ["queue"]]), "correct[0][1]"),  # a duplicate after trimming
+    (q("fib", options=["A", "B"]), "options"),
 ]
 
 
@@ -152,3 +186,15 @@ def test_within_a_question_the_type_comes_first(client, host_headers):
 
 def test_within_a_question_the_prompt_comes_before_the_types_fields(client, host_headers):
     assert_error(post(client, host_headers, [q("mcq", prompt="", options=["A"])]), 400, field="questions[0].prompt")
+
+
+def test_a_fib_with_the_wrong_number_of_spelling_lists_says_both_counts(client, host_headers):
+    body = assert_error(post(client, host_headers, [q("fib", correct=[["stack"], ["queue"], ["heap"]])]), 400,
+                        field="questions[0].correct")
+    assert "2 blanks" in body["error"]
+    assert "3" in body["error"]
+
+
+def test_fib_blanks_need_no_spaces_around_them(client, host_headers):
+    """`a____b` and `x___` are blanks too: three or more underscores anywhere, not only between spaces."""
+    assert post(client, host_headers, [q("fib", prompt="x___ and a____b", correct=[["1"], ["2"]])]).status_code == 201
