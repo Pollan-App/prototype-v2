@@ -5,3 +5,5 @@ __pycache__/
 # runtime state: data/ is tracked for config.example.toml only
 data/*
 !data/config.example.toml
+
+.direnv/
