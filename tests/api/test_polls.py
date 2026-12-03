@@ -109,6 +109,24 @@ def test_prompts_and_options_are_stored_trimmed(client, host_headers):
     assert p["questions"][0]["options"] == ["A", "B"]
 
 
+def test_a_fib_without_correct_comes_back_with_an_empty_list(client, host_headers):
+    r = create(client, host_headers, questions=[{"type": "fib", "prompt": "The capital of France is ___."}])
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert p["questions"][0]["correct"] == []
+    assert "options" not in p["questions"][0]
+
+
+def test_fib_spellings_are_stored_trimmed(client, host_headers):
+    r = create(client, host_headers, questions=[
+        {"type": "fib", "prompt": "  A ___ is LIFO; a ___ is FIFO.  ",
+         "correct": [["  stack "], ["queue", " line  "]]}])
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert p["questions"][0]["prompt"] == "A ___ is LIFO; a ___ is FIFO."
+    assert p["questions"][0]["correct"] == [["stack"], ["queue", "line"]]
+
+
 def test_get_an_unknown_poll_is_404(client, host_headers):
     assert_error(client.get("/polls/999", headers=host_headers), 404)
 
@@ -309,3 +327,40 @@ def test_a_used_poll_can_be_duplicated_and_the_copy_edited(client, host_headers,
     r = client.put(f"/polls/{copy['poll_id']}", json={"title": copy["title"], "questions": NEW_QUESTIONS},
                    headers=host_headers)
     assert r.status_code == 200
+
+
+# ---- fill in the blank, through the poll endpoints ----
+
+FIB = {"type": "fib", "prompt": "A ___ is LIFO; a ___ is FIFO.", "correct": [["stack"], ["queue", "line"]]}
+
+
+def test_put_replaces_an_mcq_with_a_fib(client, host_headers):
+    p = create(client, host_headers, questions=[QUESTIONS[0]]).json()
+    r = client.put(f"/polls/{p['poll_id']}", json={"title": "Week 1", "questions": [FIB]}, headers=host_headers)
+    assert r.status_code == 200, r.text
+    assert strip_ids(r.json()["questions"]) == [dict(FIB, position=1)]
+
+
+@pytest.mark.parametrize("question, field", [
+    ({"type": "fib", "prompt": "No blank here"}, "questions[0].prompt"),
+    (dict(FIB, correct=[["stack"]]), "questions[0].correct"),  # 2 blanks, 1 list of spellings
+])
+def test_put_with_a_bad_fib_is_400_and_changes_nothing(client, host_headers, poll, question, field):
+    r = client.put(f"/polls/{poll['poll_id']}", json={"title": "Week 1", "questions": [question]},
+                   headers=host_headers)
+    assert_error(r, 400, field=field)
+    assert client.get(f"/polls/{poll['poll_id']}", headers=host_headers).json() == poll
+
+
+def test_a_poll_with_every_type_runs_to_the_end(client, host_headers):
+    questions = QUESTIONS + [FIB, {"type": "fib", "prompt": "The capital of France is ___."}]
+    p = create(client, host_headers, questions=questions)
+    assert p.status_code == 201, p.text
+    s = client.post("/sessions", json={"poll_id": p.json()["poll_id"], "group_id": None}, headers=host_headers)
+    assert s.status_code == 201, s.text
+    for position in range(2, len(questions) + 1):
+        r = client.post("/sessions/current/next", headers=host_headers)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"position": position, "total": len(questions)}
+    assert_error(client.post("/sessions/current/next", headers=host_headers), 409)  # the last question
+    assert client.post("/sessions/current/end", headers=host_headers).status_code == 200

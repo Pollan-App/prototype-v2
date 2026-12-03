@@ -1,5 +1,6 @@
 """seed and simulate (spec: *Command line*)."""
 
+import json
 import threading
 import time
 
@@ -128,3 +129,38 @@ def test_simulate_answers_as_seeded_participants_until_the_session_ends(live_ser
     summary = httpx.get(f"{server.url}/sessions/{session['session_id']}/summary", headers=h).json()
     assert summary["questions"][0]["responded"] == 3
     assert sum(summary["questions"][0]["tally"]["counts"]) == 3  # every answer was a valid submission
+
+
+def test_simulate_answers_a_fib_with_a_word_or_two_per_blank(live_server, run_cli):
+    """Simulated texts are valid fib submissions: one string per blank, at least one filled in."""
+    server = live_server()
+    create_host(run_cli)
+    assert run_cli("seed")[0] == 0
+    r = httpx.post(f"{server.url}/auth/login", json={"email": HOST_EMAIL, "password": HOST_PASSWORD})
+    h = bearer(r.json()["token"])
+    r = httpx.post(f"{server.url}/polls", headers=h, json={"title": "Sim blanks", "questions": [
+        {"type": "fib", "prompt": "A ___ is LIFO; a ___ is FIFO.", "correct": [["stack"], ["queue"]]}]})
+    assert r.status_code == 201, r.text
+    poll = r.json()
+    session = httpx.post(f"{server.url}/sessions", headers=h,
+                         json={"poll_id": poll["poll_id"], "group_id": None}).json()
+    qid = poll["questions"][0]["question_id"]
+
+    thread, result = run_in_background("simulate", "--participants", "3")
+    deadline = time.monotonic() + 15
+    while server.redis.hlen(f"pollan:live:responses:{qid}") < 3 and time.monotonic() < deadline:
+        time.sleep(0.1)
+    stored = [json.loads(v)["submission"] for v in server.redis.hvals(f"pollan:live:responses:{qid}")]
+    assert len(stored) == 3
+    for submission in stored:
+        assert isinstance(submission, list) and len(submission) == 2
+        assert all(isinstance(text, str) and len(text) <= 128 for text in submission)
+        assert any(text.strip() for text in submission)
+        assert all(1 <= len(text.split()) <= 2 for text in submission)  # a random word or two in each blank
+
+    assert httpx.post(f"{server.url}/sessions/current/end", headers=h).status_code == 200
+    thread.join(15)
+    assert not thread.is_alive(), "simulate did not exit when the session ended"
+    assert result["code"] == 0
+    summary = httpx.get(f"{server.url}/sessions/{session['session_id']}/summary", headers=h).json()
+    assert summary["questions"][0]["responded"] == 3

@@ -302,3 +302,115 @@ def test_a_closed_socket_raises_on_receive(client, pat):
         with pytest.raises(WebSocketDisconnect):
             for _ in range(5):
                 ws.receive_json()
+
+
+# ---- fill in the blank (spec: *Fill in the blank*, *Stored submissions*) ----
+
+FIB_QUESTIONS = [
+    {"type": "fib", "prompt": "A ___ is LIFO; a ___ is FIFO.", "correct": [["Stack"], ["queue", "line"]]},
+    {"type": "fib", "prompt": "The capital of France is ___."},  # not scored
+    {"type": "frq", "prompt": "Thoughts?"},
+]
+
+
+@pytest.fixture
+def fib_live(client, host_headers):
+    return start_session(client, host_headers, FIB_QUESTIONS, title="Blanks")
+
+
+def test_a_fib_question_carries_its_blanks_and_no_spellings(client, fib_live, pat):
+    _, poll = fib_live
+    with join(client, pat) as ws:
+        msg = receive(ws, "question")
+    assert msg["question"] == {"question_id": question_id(poll, 1), "position": 1, "total": 3,
+                               "type": "fib", "prompt": "A ___ is LIFO; a ___ is FIFO.", "blanks": 2}
+    assert "stack" not in str(msg).lower() and "queue" not in str(msg).lower()
+
+
+def test_a_reconnecting_participant_gets_no_spellings_either(client, fib_live, pat):
+    _, poll = fib_live
+    with join(client, pat) as ws:
+        receive(ws, "question")
+        assert answer(ws, question_id(poll, 1), ["x", ""])["type"] == "answer_ack"
+    with join(client, pat) as ws:
+        msg = receive(ws, "question")
+    assert msg["saved"] == ["x", ""]
+    assert "correct" not in msg["question"]
+    assert "stack" not in str(msg).lower() and "queue" not in str(msg).lower()
+
+
+def test_an_unscored_fib_counts_its_one_blank(client, host_headers, fib_live, pat):
+    go_to(client, host_headers, 2)
+    with join(client, pat) as ws:
+        assert receive(ws, "question")["question"]["blanks"] == 1
+
+
+FIB_VALID = [
+    (1, ["  stack ", "LINE"], ["stack", "LINE"]),
+    (1, ["a", ""], ["a", ""]),                          # a blank may be left empty
+    (1, ["", "  b "], ["", "b"]),
+    (1, ["A    B", "x"], ["A    B", "x"]),              # trimmed, inner spaces kept
+    (1, [" " + "x" * 128 + " ", "y"], ["x" * 128, "y"]),  # 128 after trimming
+    (2, [" Paris "], ["Paris"]),
+]
+
+
+@pytest.mark.parametrize("position, submission, stored", FIB_VALID)
+def test_valid_fib_submissions_are_stored_trimmed(client, host_headers, fib_live, pat, data_dir, position,
+                                                  submission, stored):
+    session, poll = fib_live
+    go_to(client, host_headers, position)
+    with join(client, pat) as ws:
+        receive(ws, "question")
+        ack = answer(ws, question_id(poll, position), submission)
+    assert ack["type"] == "answer_ack", ack
+    assert ack["submission"] == stored
+    client.post("/sessions/current/end", headers=host_headers)
+    rows = db_rows(data_dir, "SELECT submission FROM responses WHERE session_id = ?", (session["session_id"],))
+    assert [json.loads(r["submission"]) for r in rows] == [stored]
+
+
+FIB_INVALID = [
+    (1, "stack"), (1, None), (1, {"0": "stack", "1": "queue"}), (1, 3),
+    (1, []), (1, ["stack"]), (1, ["stack", "queue", "line"]),      # the wrong number of blanks
+    (1, ["stack", 5]), (1, ["stack", None]), (1, ["stack", ["queue"]]),
+    (1, ["", ""]), (1, ["  ", " "]),                                # every blank empty
+    (1, ["x" * 129, "queue"]),
+    (2, "Paris"),                                                   # a plain string, even with one blank
+    (2, []), (2, ["Paris", "Lyon"]), (2, [""]),
+]
+
+
+@pytest.mark.parametrize("position, submission", FIB_INVALID)
+def test_invalid_fib_submissions_are_refused(client, host_headers, fib_live, pat, position, submission):
+    _, poll = fib_live
+    go_to(client, host_headers, position)
+    with join(client, pat) as ws:
+        receive(ws, "question")
+        err = answer(ws, question_id(poll, position), submission)
+        assert err["type"] == "error" and err["code"] == "invalid_submission" and err["detail"]
+    with join(client, pat) as ws:
+        assert receive(ws, "question")["saved"] is None
+
+
+def test_the_last_fib_submission_wins(client, host_headers, fib_live, pat, data_dir):
+    session, poll = fib_live
+    with join(client, pat) as ws:
+        receive(ws, "question")
+        answer(ws, question_id(poll, 1), ["queue", "stack"])
+        answer(ws, question_id(poll, 1), ["stack", "queue"])
+    with join(client, pat) as ws:
+        assert receive(ws, "question")["saved"] == ["stack", "queue"]
+    go_to(client, host_headers, 2)
+    rows = db_rows(data_dir, "SELECT submission FROM responses WHERE session_id = ?", (session["session_id"],))
+    assert [json.loads(r["submission"]) for r in rows] == [["stack", "queue"]]
+
+
+def test_a_fib_that_is_no_longer_open_is_question_closed(client, host_headers, fib_live, pat):
+    _, poll = fib_live
+    with join(client, pat) as ws:
+        receive(ws, "question")
+        go_to(client, host_headers, 2)
+        receive(ws, "question")
+        err = answer(ws, question_id(poll, 1), ["stack", "queue"])
+        assert err["type"] == "error" and err["code"] == "question_closed"

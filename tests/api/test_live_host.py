@@ -1,6 +1,9 @@
 """The host socket: live results, tallies and the device check
 (spec: *Host messages*, *Tallies*, rule 10, *Device check*)."""
 
+import json
+import sqlite3
+
 import pytest
 
 from tests.helpers import (HOST_EMAIL, HOST_PASSWORD, answer, bearer, close_code, join, login, receive,
@@ -313,3 +316,97 @@ def test_the_device_check_is_per_session(client, host_headers, people):
         receive(ws, "question")
         assert answer(ws, qid(poll, 1), 1, "shared")["type"] == "answer_ack"
     assert latest_results(client, host_headers, lambda m: m["responded"] == 1)["shared_devices"] == []
+
+
+# ---- fill in the blank (spec: *Fill in the blank*, *One-line text*, *Tallies*) ----
+
+FIB = {"type": "fib", "prompt": "A ___ is LIFO; a ___ is FIFO.", "correct": [["Stack"], ["queue", "line"]]}
+FIB_UNSCORED = {"type": "fib", "prompt": "The capital of France is ___."}
+
+
+def test_a_fib_is_graded_blank_by_blank(client, host_headers, people):
+    _, poll = start_session(client, host_headers, [FIB])
+    # credits: 1 (case and spaces ignored), 0.5 (the second blank wrong), 0 (swapped blanks are wrong)
+    answer_all(client, poll, 1, people, [["  stack ", "LINE"], ["stack", "pile"], ["queue", "stack"]])
+    msg = latest_results(client, host_headers, lambda m: m["responded"] == 3)
+    assert msg["question"]["correct"] == [["Stack"], ["queue", "line"]]  # the host sees the spellings
+    tally = msg["tally"]
+    assert set(tally) == {"blanks", "right", "groups", "latest", "mean_credit"}
+    assert tally["blanks"] == 2
+    assert tally["right"] == [2, 1]
+    assert tally["mean_credit"] == pytest.approx(0.5)
+    assert sorted((g["text"], g["count"]) for g in tally["groups"]) == [
+        ("queue | stack", 1), ("stack | LINE", 1), ("stack | pile", 1)]
+    latest = tally["latest"]
+    assert [(x["email"], x["text"], x["credit"]) for x in latest] == [  # newest first, each with its credit
+        ("cy@example.test", "queue | stack", 0), ("ben@example.test", "stack | pile", 0.5),
+        ("abe@example.test", "stack | LINE", 1)]
+    assert latest[0] == {"email": "cy@example.test", "first_name": "Cy", "last_name": "Cole",
+                         "text": "queue | stack", "timestamp": latest[0]["timestamp"], "credit": 0}
+
+
+def test_fib_spacing_inside_a_blank_does_not_matter(client, host_headers, people):
+    _, poll = start_session(client, host_headers, [
+        {"type": "fib", "prompt": "___ and ___", "correct": [["a b"], ["x"]]}])
+    answer_all(client, poll, 1, people[:1], [["A    B", "x"]])
+    tally = latest_results(client, host_headers, lambda m: m["responded"] == 1)["tally"]
+    assert tally["right"] == [1, 1] and tally["mean_credit"] == pytest.approx(1)
+
+
+def test_an_empty_blank_is_never_right_and_shows_as_a_dash(client, host_headers, people):
+    _, poll = start_session(client, host_headers, [FIB])
+    answer_all(client, poll, 1, people[:1], [["stack", ""]])
+    tally = latest_results(client, host_headers, lambda m: m["responded"] == 1)["tally"]
+    assert tally["right"] == [1, 0] and tally["mean_credit"] == pytest.approx(0.5)
+    assert tally["groups"] == [{"text": "stack | –", "count": 1}]
+    assert tally["latest"][0]["text"] == "stack | –"
+
+
+def test_fib_groups_merge_like_frq(client, host_headers, people):
+    _, poll = start_session(client, host_headers, [FIB])
+    answer_all(client, poll, 1, people, [["stack", "queue"], ["Stack", "  Queue "], ["stack", "queue"]])
+    tally = latest_results(client, host_headers, lambda m: m["responded"] == 3)["tally"]
+    assert tally["groups"] == [{"text": "stack | queue", "count": 3}]  # the most common spelling
+
+
+def test_an_unscored_fib_only_collects_texts(client, host_headers, people):
+    _, poll = start_session(client, host_headers, [FIB_UNSCORED])
+    answer_all(client, poll, 1, people[:2], [["Paris"], [" paris "]])
+    tally = latest_results(client, host_headers, lambda m: m["responded"] == 2)["tally"]
+    assert set(tally) == {"blanks", "groups", "latest"}  # no right, no mean_credit
+    assert tally["blanks"] == 1
+    assert [g["count"] for g in tally["groups"]] == [2]
+    assert [(x["email"], x["text"]) for x in tally["latest"]] == [
+        ("ben@example.test", "paris"), ("abe@example.test", "Paris")]
+    assert all("credit" not in x for x in tally["latest"])
+
+
+def test_a_fib_tally_with_no_responses_keeps_its_shape(client, host_headers):
+    start_session(client, host_headers, [FIB, FIB_UNSCORED])
+    assert latest_results(client, host_headers)["tally"] == {
+        "blanks": 2, "right": [0, 0], "groups": [], "latest": [], "mean_credit": None}
+    go_to(client, host_headers, 2)
+    assert latest_results(client, host_headers)["tally"] == {"blanks": 1, "groups": [], "latest": []}
+
+
+# ---- the written-answer list holds at most 500 (spec: *Tallies*) ----
+
+def test_the_written_answer_list_keeps_the_newest_500(client, host_headers, data_dir):
+    """501 participants are added straight to SQLite and their responses to Redis's response hash, since
+    signing up 501 people through argon2 would take minutes. The host view is rebuilt from those raw responses."""
+    _, poll = start_session(client, host_headers, [{"type": "frq", "prompt": "Thoughts?"}])
+    people = [(f"w{i:03d}@example.test", f"answer {i}", f"2026-12-02T10:{i // 60:02d}:{i % 60:02d}.000Z")
+              for i in range(501)]
+    db = sqlite3.connect(data_dir / "pollan.db")
+    db.executemany("INSERT INTO accounts VALUES (?, 'not-a-hash', 'W', ?, 'participant')",
+                   [(email, email[:4]) for email, _, _ in people])
+    db.commit()
+    db.close()
+    client.redis.hset(f"pollan:live:responses:{qid(poll, 1)}", mapping={
+        email: json.dumps({"submission": text, "timestamp": ts, "fingerprint": f"d-{email}"})
+        for email, text, ts in people})
+    tally = latest_results(client, host_headers, lambda m: m["responded"] == 501)["tally"]
+    latest = tally["latest"]
+    assert len(latest) == 500
+    assert latest[0]["text"] == "answer 500" and latest[-1]["text"] == "answer 1"  # the oldest is dropped
+    assert len(tally["groups"]) == 501  # groups are not capped
