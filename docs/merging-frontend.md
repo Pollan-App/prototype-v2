@@ -178,7 +178,7 @@ One conversation per unit, in the order Step 4 sets. Start it with *"Read `docs/
 - [ ] Walk through every page in light, dark and presenter mode, as host and as participant, with every question type, including `simulate` with a few dozen participants.
 - [ ] Check that no correct answers reach participants (the `fib` `public_view`) and that presenter mode hides every name, email, roster and attendance figure on screen. Check this while actually sharing the screen.
 - [ ] The spec, `README.md` and `TODO.md` match what was built.
-- [ ] Open the PR `ui-port` → `dev`, crediting `5d92f57` and its author.
+- [ ] Open the PR `ui-port` → `dev`, crediting `5d92f57` and its author. Its description also covers `f303ffa` (`start --start-redis`: without the flag, `start` uses a Redis already on `redis_port`), which reaches `dev` only through this PR (*Decisions*).
 
 ---
 
@@ -228,3 +228,4 @@ These are settled. Don't reopen them without the user.
   - The `fib` tally also has `groups`, merged as in `frq`, so the host page can draw the word cloud as on `front-end`.
   - A `fib` response reads as one line the way it did on `front-end`: a single blank is its text; several are joined with `" | "`, and an empty blank shows as `–`. This is used in `groups`, `latest` and `results.csv`.
   - Spellings within a blank may differ in case or spacing (`["stack", "Stack"]`, `["a b", "a  b"]`). Only exact duplicates after trimming are refused, as with options.
+- **Added 2026-12-02 (after Step 3):** `f303ffa` (the Step 0 `--start-redis` fix) gets no PR of its own. It stays first in `ui-port`'s history and reaches `dev` with the `ui-port` PR, whose description must call it out as a separate change. Don't recreate `redis-flag-spec`.
