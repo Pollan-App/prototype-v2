@@ -154,14 +154,210 @@ One plan per unit of work, small enough to review on its own, written into *Unit
 | E | `fib` in the pages (participant input, host chart) | C | `static/participant.js`, `host.js`, `common.js` | By hand |
 | F | Poll builder (sends JSON to `POST /polls`) | C (to offer `fib`) | `static/builder.js`, `host.js` | By hand |
 
-- [ ] A and B can start right away and in parallel; they touch different code than C and D.
-- [ ] G goes first among the backend units, because `fib` is built on credits. D can run alongside G. C follows G, and E and F follow C.
-- [ ] Several units edit `static/host.js` (B, D, E, F, G). Run them one after another, or give each agent its own worktree and merge in order.
-- [ ] Each plan ends with the same checklist: both pytest runs green, `node --check static/*.js`, docs updated (`README.md` and the `config.py` rules if a config key changes), and one commit per unit.
+- [x] A and B can start right away and in parallel; they touch different code than C and D.
+- [x] G goes first among the backend units, because `fib` is built on credits. D can run alongside G. C follows G, and E and F follow C.
+- [x] Several units edit `static/host.js` (B, D, E, F, G). Run them one after another, or give each agent its own worktree and merge in order.
+- [x] Each plan ends with the same checklist: both pytest runs green, `node --check static/*.js`, docs updated (`README.md` and the `config.py` rules if a config key changes), and one commit per unit.
 
 ## Unit plans
 
-*(Filled in by Step 4: one subsection per unit, A to G, naming its spec sections, the tests it must turn green, the files it may touch, the `front-end` files to use as a reference, and its checklist.)*
+### How the units run
+
+- **Order: A, B, G, D, C, E, F, one at a time.** Each unit gets a branch `unit-<letter>` made from the current `ui-port`. It merges back after review, before the next unit starts. This changes Step 4's table in two ways:
+  - D now runs after G instead of alongside it, because both edit `src/logic/questions/base.py`, `frq.py` and `static/host.js`, and C reuses D's written-answer helper.
+  - A and B now run first, so that D, E and F add their name displays to a page that already has presenter mode.
+- **The tests are fixed.** If one looks wrong, stop and tell the user, and don't edit it. At the end of Step 3 the default run had 61 failed, 31 errors and 480 passed. The 92 red tests split exactly by unit: G 12, D 2, C 78. A unit turns its own tests green, and nothing that was green may turn red. Red tests left over must belong to later units.
+- **On Windows the venv is `.venv/Scripts/pytest.exe`,** not `.venv/bin/pytest`.
+
+### Unit checklist (every unit ends with this)
+
+- [ ] `.venv/bin/pytest`: the unit's tests are green, nothing else changed colour, and there are no new skips or `-k`.
+- [ ] `.venv/bin/pytest -m redis` is green. It needs `redis-server` on the PATH.
+- [ ] `node --check static/*.js` passes.
+- [ ] `AGENTS.md` is followed:
+  - `api/` → `logic/` → `storage/`, and `logic/questions/` imports nothing from `logic/`.
+  - Names come from `GLOSSARY.md`: participant, never student.
+  - Each module's docstring names its spec sections.
+  - No dead code.
+  - Type behavior goes through `REGISTRY`.
+- [ ] Docs match. Update `README.md` for any change you can see in a page or the CLI. No unit adds a config key; if one seems needed, stop and ask the user.
+- [ ] One commit on `unit-<letter>`. Tick the unit in Step 5 and add a line to the *Progress log*.
+
+### Unit A: Theme switch
+
+- **Spec:** *Pages*. Both pages have a light and a dark theme, stored per browser.
+- **Tests:** none, since `static/` has none. Check by hand.
+- **May touch:** new `static/theme.js`, `static/style.css`, `static/host.html`, `static/participant.html`.
+- **Reference:**
+  - `git show front-end:pollan/static/theme.js`
+  - `git diff 721dffb front-end -- pollan/static/style.css pollan/static/host.html pollan/static/student.html`
+- **How:**
+  - Keep `front-end`'s Auto / Light / Dark switch in the top bar of both pages, stored in `localStorage`.
+  - Load `theme.js` in `<head>` before the stylesheet applies, so a reload doesn't flash the wrong theme.
+  - The reference says "student"; here it is "participant".
+  - No server change.
+- **By hand:** both pages in each setting. A reload keeps the choice, and Auto follows the OS setting.
+
+### Unit B: Presenter mode
+
+- **Spec:** *Pages* (presenter mode). It is for sharing the host's screen with participants. It hides things on screen only; the host page still receives names.
+- **Tests:** none. Check by hand.
+- **May touch:** `static/host.js`, `static/style.css`, and `static/host.html` if the toggle goes in the header.
+- **Reference:** `git diff 721dffb front-end -- pollan/static/host.js pollan/static/style.css`. Search for `presenter`.
+- **How:**
+  - Follow `front-end`:
+    - A button on the live view and the results page.
+    - `P` toggles presenter mode and `Esc` leaves it.
+    - Bars show percentages, and the type is bigger.
+    - The setting is stored per browser.
+  - Hide every name and email, the `people` list and roster, `shared_devices`, `fingerprint_alert` banners, and attendance figures, both live and in the summary.
+  - Don't render those parts at all, rather than covering them with CSS, so nothing can leak while the screen is shared.
+  - Write the hiding as one helper, for example `presenting()` plus a function that renders a person. D, E and F will need it for the names in the written-answer list.
+- **By hand:** a session with a group, an alert raised by two participants on one device, the summary and the exports tab, each with presenter mode on and off.
+
+### Unit G: Partial credit
+
+- **Spec:** rule 8; *Question types* (the *Credit* column and the credit examples); *Tallies* (`mean_credit`, "Every scored question"); *Results* (`score`); *CSV files* (`credit` in `results.csv`, `score` in `scores.csv`).
+- **Tests to turn green (12):**
+  - `tests/api/test_live_host.py`: `test_mcq_tally`, `test_msq_tally_counts_each_ticked_option`, `test_slider_tally_lists_chosen_values_in_order`, `test_order_tally_is_the_mean_position_of_each_option`.
+  - `tests/api/test_results.py`: `test_summary_questions_part`, `test_attendance_divides_by_every_question_even_when_ended_early`, `test_scores`, `test_scores_do_not_affect_attendance`, `test_results_csv`, `test_scores_csv`, `test_the_credit_examples`, `test_scores_add_unrounded_credits`.
+- **May touch:** `src/logic/questions/base.py`, `mcq.py`, `msq.py`, `slider.py`, `order.py`, `frq.py` (its `grade` only), `src/logic/results.py`, `static/host.js`.
+- **Reference:** none. `front-end` had no partial credit.
+- **How:**
+  - `grade(data, submission)` returns a credit from 0 to 1. Update the docstring in `base.py` to say so. By type:
+    - `mcq` and `slider`: 1 or 0.
+    - `msq`: `max(0, (correct ticked − wrong ticked) / len(correct))`.
+    - `order`: the number of items in their correct position, divided by the number of items.
+  - Put `mean_credit` in one place, the base class. For example, `tally()` calls the type's own counting and, when `is_scored(data)`, adds `mean_credit`: the unrounded mean of `grade` over the responses, or `None` with none. An unscored question has **no** `mean_credit` key.
+  - `results.py`:
+    - `_scores` sums unrounded credits, and the summary's `score` is that unrounded float.
+    - `results.csv` gets a `credit` column, formatted `f"{c:.2f}"` and empty when the question isn't scored.
+    - `scores.csv`'s `score` is formatted `f"{s:.2f}"`.
+    - Rename `_grade` to describe a credit.
+  - `static/host.js`:
+    - `tallyView` shows `mean_credit` as a percentage when it is present and not null.
+    - The summary shows scores with 2 decimals.
+  - Remember for the final PR: past sessions are re-graded (*Decisions*).
+
+### Unit D: The written-answer list
+
+- **Spec:** *Tallies*. For `frq`, `latest` is newest first, at most 500, and the cap is fixed, not a setting.
+- **Tests to turn green (2):**
+  - `tests/api/test_live_host.py::test_the_written_answer_list_keeps_the_newest_500`
+  - `tests/api/test_results.py::test_the_summary_keeps_the_newest_500_written_answers`
+- **May touch:** `src/logic/questions/frq.py`, `src/logic/questions/base.py`, `static/host.js`, `static/style.css`.
+- **Reference:** `git diff 721dffb front-end -- pollan/live.py pollan/summary.py pollan/static/host.js`. Search for `writtenAnswers` and "Word cloud / List / Both".
+- **How:**
+  - Raise `LATEST_SHOWN` from 50 to 500.
+  - Move the building of `groups` and `latest` out of `Frq.tally` into a helper in `base.py`, so C's `fib` reuses it instead of copying it. Suggested shape:
+    - `written_answers(responses, text_of, credit_of=None) -> {groups, latest}`.
+    - `text_of` turns a stored submission into its one-line text.
+    - When `credit_of` is given, each `latest` entry gets a `credit`.
+  - `frq` entries never carry `credit`.
+  - On the page, add `front-end`'s Word cloud / List / Both switch to `frq` results. The list shows all of `latest`, newest first, and scrolls. In presenter mode it shows the texts without names, using B's helper.
+- **By hand:** `simulate --participants 30` on a poll with an `frq`. Try each view, live and in the summary, with presenter mode on.
+
+### Unit C: Fill in the blank (backend)
+
+- **Spec:**
+  - *Question types*: the `fib` row, *Fill in the blank*, *One-line text*, the `fib` bullet under *Tallies*, and the paragraph on tallies with no responses.
+  - *Limits* (`fib`) and *Invalid definitions*.
+  - *Stored submissions* (`fib`).
+  - *Participant messages* (`blanks`).
+  - The `seed` and `simulate` rows under *Command line*.
+- **Tests to turn green (78), every red test left after G and D:**
+  - `tests/api/test_question_definitions.py`: the 33 `fib` cases.
+  - `tests/api/test_polls.py`: the 6 `fib` tests.
+  - `tests/api/test_live_participant.py`: the 28 `fib` tests.
+  - `tests/api/test_live_host.py`: the 6 `fib` tests.
+  - `tests/api/test_results.py`: `test_the_summary_shows_fib_tallies`, `test_scores_include_fib_credit`, `test_results_csv_has_the_fib_one_line_text_and_credit`.
+  - `tests/cli/test_seed_and_simulate.py`: `test_seed_loads_a_sample_poll_with_every_type`, `test_simulate_answers_a_fib_with_a_word_or_two_per_blank`.
+
+  After C the whole default run is green.
+- **May touch:**
+  - New `src/logic/questions/fib.py`.
+  - `src/logic/questions/__init__.py`, to register `fib`.
+  - `src/logic/questions/base.py`.
+  - `src/logic/polls.py`, only for the host-view hook described below.
+  - `seed/poll.json`.
+  - `src/cli.py` only if `simulate` needs it. It shouldn't, because it calls `random_submission(public)` and the public view carries `blanks`.
+- **Reference:**
+  - `git show front-end:pollan/qtypes.py`: class `FillBlank`, with the blank pattern, normalization and public view.
+  - `git show front-end:seed/fill_in_blank_poll.md`: demo content.
+  - `git show front-end:tests/test_qtypes.py`: edge cases.
+- **The design point: how many blanks a question has.**
+  - The problem:
+    - Type methods get only `data`, which leaves out the prompt.
+    - An unscored `fib` has `correct: []`, so nothing in `data` gives the number of blanks.
+    - `public_view`, `validate_submission` and `tally` all need that number.
+  - Recommended fix:
+    - `validate` receives the prompt as well. Add an optional `prompt` argument that other types ignore, passed from `polls._check_question`.
+    - `fib.validate_fields` stores the derived `blanks` in `data`. The spec puts type fields in `data`, and no schema change is needed.
+    - Add one base hook, for example `host_view(data)`, which returns `data` unchanged by default. `fib` overrides it to drop `blanks`, and `polls.definition()` uses it, because the tests expect `GET /polls/{id}` to return exactly the definition that was sent.
+    - `blanks` is still not an accepted input field: a client that sends `blanks` is refused as an unknown field, since `fields = ("correct",)`.
+  - If you choose another approach, the tests still decide. Record the choice in the *Progress log*.
+- **How:**
+  - **Blanks:** a blank is `re.finditer(r"_{3,}", prompt)`, so a longer run counts as one blank and `__` isn't a blank. Allow 1 to 10, or the error is on `prompt`. The base already caught an empty prompt.
+  - **Field paths:** they are relative to the question, as in `mcq.py`, for example `"correct"`, `"correct[1]"`, `"correct[1][0]"`. `polls.validate_poll` adds the `questions[i].` prefix.
+  - **Messages:** the wrong-count message is "the prompt has 2 blanks but correct has 3". Spellings have the duplicate check from `check_options`: compared after trimming, case-sensitive, and stored trimmed.
+  - **Submissions:** a list with exactly `blanks` items, each passing `is_text`, at most 128 characters after trimming, and at least one non-empty. Store each item trimmed. Use one fixed reason sentence.
+  - **Grading:** compare `" ".join(s.split()).casefold()` on both sides. An empty blank is never right. The credit is blanks right ÷ blanks.
+  - **One-line text:** one blank gives its text; several are joined with `" | "`, an empty one showing as `"–"` (U+2013). `readable` uses it too.
+  - **Tally:**
+    - `{blanks, right, groups, latest}`, with `mean_credit` added by G's base code.
+    - `groups` and `latest` come from D's `written_answers`, with `credit` passed when scored.
+    - An unscored `fib` returns only `{blanks, groups, latest}`.
+    - `groups` use `frq`'s lowercase normalization, and grading uses casefold. This is a Step 2 choice.
+  - **`public_view`:** `{"blanks": n}`. Never `correct` and never a spelling.
+  - **`random_submission(public)`:** one or two random words per blank, every blank filled.
+  - **Seed:** add one scored `fib` to `seed/poll.json`. `test_seed_twice_changes_nothing` must stay green.
+
+### Unit E: `fib` in the pages
+
+- **Spec:** item 9 of *Changes `static/` needs*; *Participant messages*.
+- **Tests:** none. Check by hand.
+- **May touch:** `static/participant.js`, `static/host.js`, `static/common.js`, `static/style.css`.
+- **Reference:** `git diff 721dffb front-end -- pollan/static/student.js pollan/static/common.js pollan/static/host.js pollan/static/style.css`
+- **How:**
+  - **Participant page:**
+    - Split the prompt on `/_{3,}/` and put a text box (`maxlength` 128) where each blank was. Send the list.
+    - Restore the boxes from `saved`.
+    - Allow sending once one box is filled.
+    - Add `answerText` for `fib`, using the one-line text.
+  - **`common.js`:** add `fib` to `TYPE_NAMES`, and to `TYPE_TAGS` if that is still used.
+  - **Host page:**
+    - In `tallyView`, a scored `fib` shows `right` as one bar per blank, as a share of `responded`. Every `fib` shows the word cloud from `groups` and D's list from `latest`, with each scored entry's `credit`.
+    - `questionList` describes a `fib`: its blanks, its accepted spellings, or "not scored".
+    - Add a `fib` to the Polls tab's sample JSON.
+    - Presenter mode shows no names, using B's helper.
+- **By hand:**
+  - Run `seed` and `start --start-redis`, then `simulate`.
+  - Use a scored and an unscored `fib`, both live and in the summary.
+  - Check light, dark and presenter mode, and a phone-width window.
+
+### Unit F: Poll builder
+
+- **Spec:** item 4 of *Changes `static/` needs*; *Limits*; *Invalid definitions*.
+- **Tests:** none. The server side is already tested by the `POST` and `PUT /polls` tests.
+- **May touch:** new `static/builder.js`, `static/host.js` (`pollsTab`), `static/host.html` (a script tag), `static/style.css`.
+- **Reference:**
+  - `git show front-end:pollan/static/builder.js`: start at `pollBuilder()`.
+  - `git diff 721dffb front-end -- pollan/static/host.js`: the `pollsTab` part.
+- **How:**
+  - `front-end` posted its own shape to its own server. Here the builder builds the spec's JSON, the same JSON the JSON box takes, and uses only the existing endpoints:
+    - A new poll goes to `POST /polls`.
+    - An unused poll is replaced with `PUT /polls/{id}`.
+    - A used poll is frozen, so offer "Edit a copy": `POST /polls/{id}/duplicate`, then `PUT` the copy.
+  - The builder offers all six types.
+  - The server returns only the first error, with a `field` path such as `title`, `questions[2].options[1]` or `questions[0].correct[1][0]`. Show it beside that input.
+  - Checks in the browser are hints only; the server decides.
+  - Keeping a draft in the browser, as `front-end` does, is optional.
+  - No new endpoint.
+- **By hand:**
+  - Build and run a poll with every type.
+  - Trigger each kind of field error.
+  - Edit an unused poll, and edit a copy of a used one.
+  - Use the builder in light and dark mode.
 
 ## Step 5: Implement and review each unit
 
@@ -193,6 +389,7 @@ One conversation per unit, in the order Step 4 sets. Start it with *"Read `docs/
 | 2026-12-02 | Step 2 | Spec, `GLOSSARY.md` and `TODO.md` edited on `ui-port` (one commit, "Spec partial credit, fill in the blank, the written-answer list, builder and presenter mode"). **The team still has to agree to it before Step 3's tests are committed.** Choices made in this step, not yet confirmed by the user (change them in the spec if the team disagrees): the `fib` tally is `{blanks, right, groups, latest, mean_credit}` (`right` = one count per blank), and an unscored `fib` has only `{blanks, groups, latest}`; an unscored question of any type has **no** `mean_credit` key (not `null`); `credit` in `results.csv` and `score` in `scores.csv` are always written with exactly 2 decimals (`1.00`, `2.50`); the summary's `score`, `mean_credit` and `latest[].credit` are unrounded JSON numbers (tests should use `pytest.approx`); a `fib` `correct` given as `[]` is the wrong length (an error), so only an omitted `correct` makes it unscored; `fib` grading uses casefold, while `groups` reuse `frq`'s lowercase normalization; the empty-blank mark is `–` (U+2013). Also added: *Changes `static/` needs* item 9 (`fib` and credit in the pages), and its intro no longer says "none of them are done". The spec's `seed` row ("one question of each type") now implies `seed/` needs a `fib`, so Step 3 should test that and Step 4 should give it to unit C. `stash@{0}` is still unpopped, untouched; it now also conflicts with `TODO.md`'s builder line. Baseline unchanged: 491 passed. Next: the team reviews the spec diff, then Step 3. |
 | 2026-12-02 | Step 3 (partial) | On `ui-port`, pushed, clean tree; 4 commits ahead of `origin/dev`: `f303ffa` (Step 0), `c51be36` (Step 2 spec), `831c91e` (existing tests moved to partial credit, in its own commit: `msq`/`order` credit, `mean_credit` on scored tallies only, `results.csv` `credit` with 2 decimals, `scores.csv` with 2 decimals, `seed` includes a `fib`), `27fc794` ("test defs": `fib` definition tests in `test_question_definitions.py`). **Covered:** behaviors 1–8, 19–22 for the existing types, and the `seed` `fib`. **Still to write:** 9 (`POST`/`PUT /polls` with `fib`, and an every-type poll run to the end, in `test_polls.py`); 10–13 (`public_view` hides `correct`, submissions, in `test_live_participant.py`); 14–16 (`fib` grading, one-line text, tally); 17–18 (`latest` newest first, cap 500, `credit` on scored `fib` entries; still no test of `latest` at all); 23 (`fib` in results and CSVs); 24 (`simulate` answers `fib`); and the *Decisions* examples not yet pinned (`msq` A,C,D → 0.5 and all ticked → 0; `order` 2 3 4 1 → 0). **Test run:** 44 failed, 480 passed (`-m redis` not run). All 44 fail for the right reason: `fib` is an unknown type, or `mean_credit`/credit values are missing. None fail from a typo or an import error. **Loose ends:** (a) the team's agreement on the Step 2 spec and its unconfirmed choices isn't recorded under *Decisions* yet, though tests built on them are now committed; (b) `stash@{0}` no longer exists (`git stash list` is empty), so either it was dropped or its `README.md`/`TODO.md`/`docs/spec.md` edits are lost; check with the user; (c) branch `redis-flag-spec` is gone, locally and on the remote, so `f303ffa` reaches `dev` only through `ui-port`'s PR, unless it gets its own; (d) there is no local `dev` branch, only `origin/dev`, so use `origin/dev` in the commands above or create a local `dev` that tracks it; (e) `tests/__pycache__/` holds stale `.pyc` files from `front-end`'s old tests, harmless but worth deleting; (f) this file now lives in the repo at `docs/merging-frontend.md` (it was outside the repo, in `Downloads/`), and the start-a-conversation prompts point there. Older commit messages still say `../merging-frontend.md`. Next: finish Step 3 (the remaining tests), then commit them so the tests are fixed. |
 | 2026-12-02 | Step 3 (done) | Remaining tests written on `ui-port` in one commit ("Test fib, partial credit and the written-answer list from the spec"), local only, **not pushed** (the user asked). Behaviors by file: `test_polls.py` 3, 6 and 9 (an omitted `correct` comes back `[]`, spellings stored trimmed, `PUT` replaces an `mcq` with a `fib` and its two errors leave the poll unchanged, a poll with every type runs to the end); `test_live_participant.py` 10 to 13 (`blanks` and no spellings, live and on reconnect; valid and invalid submissions; the last submission wins; `question_closed`); `test_live_host.py` 14 to 17 (credit per blank, casefold and spacing, empty blank `–`, `groups` merged like `frq`, unscored shape, empty-tally shape, `latest` newest first with `credit`, cap 500); `test_results.py` 18, 20, 23 and the *Decisions* credit examples (`msq` A,C / A / A,C,D / A,B / all; `order` 1243 and 2341; three credits of 1/3 make `1.00`; `fib` in the summary, scores and both CSVs; the summary's `latest` cap); `test_seed_and_simulate.py` 24. **The two cap tests write straight to SQLite (`accounts`, `responses`) and to Redis (`pollan:live:responses:<qid>`)** rather than signing up 501 people through argon2; both use only the layouts the spec and `schema.sql` define. **Run:** 61 failed, 31 errors, 480 passed (`-m redis` not run, as nothing it covers changed). All 92 are red for the right reason: `fib` is an unknown type (the 31 errors are the `fib_live`/`fib_ended` fixtures failing at `start_session`), `mean_credit`/`credit` are missing, or `latest` is capped at 50. The tests are now fixed: implementing agents must not edit them and must report a test that looks wrong. Still open from the row above: the team's agreement to the Step 2 spec and its choices is not recorded under *Decisions*; the lost stash; `f303ffa`'s route into `dev`. Next: Step 4. |
+| 2026-12-02 | Step 4 | Unit plans A to G written under *Unit plans*, local commit on `ui-port`, not pushed. **Run order changed from the table:** A, B, G, D, C, E, F, one at a time, each on `unit-<letter>` from `ui-port`. D moved after G because both edit `base.py`, `frq.py` and `host.js`, and C reuses D's `written_answers` helper. A and B moved first so presenter mode exists before D, E and F add names to the page. The 92 red tests split exactly: G 12, D 2, C 78. **Open design point for C:** an unscored `fib` has nothing in `data` that gives its number of blanks. The plan recommends passing the prompt to `validate`, storing `blanks` in `data`, and hiding it from `GET /polls/{id}` with a base hook. The Step 5 conversation for C decides. Still open: the team's agreement to the Step 2 spec, and the lost stash. Next: Step 5, unit A. |
 
 ## Decisions (made 2026-12-02)
 
