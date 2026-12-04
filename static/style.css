@@ -265,3 +265,11 @@ pre.code {
 .tex-sqrt { display: inline-flex; align-items: stretch; }
 .tex-radicand { border-top: 1px solid currentColor; padding: 0 .15em; margin-top: .12em; }
 .tex-index { font-size: .6em; align-self: flex-start; }
+
+/* segmented control: the theme switch in the top bar */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); flex: none; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; font-weight: 600; font-size: 14px; cursor: pointer; color: var(--mute); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover:not([aria-pressed=true]) { color: var(--ink); background: var(--bg); }
+.seg button[aria-pressed=true] { background: var(--acc); color: var(--acc-t); }
+.theme-switch button { padding: 4px 10px; font-size: 13px; }

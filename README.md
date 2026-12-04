@@ -27,6 +27,8 @@ Run `create-host` before `seed`: the sample poll is only created once a host exi
 | Host page | `http://127.0.0.1:8000/host` |
 | Redis | `127.0.0.1:6391`; with `--start-redis`, data in `data/redis/` |
 
+Both pages have an Auto / Light / Dark switch in the top bar. Each browser remembers its own choice, and Auto follows the device's setting.
+
 **Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.
 
 **Demo.** `seed` creates `p01@example.test` to `p30@example.test`, all with password `pollan-demo`. Start a session from the host page, then, in another terminal:
