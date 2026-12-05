@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from src.api import accounts, polls, sessions, sockets
 from src.errors import PollanError
@@ -60,6 +61,10 @@ def create_app(config, data_dir, redis):
 
     # no generated docs and no slash redirects: every unknown path is a 404 in the error format
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
+    # Behind nginx every connection comes from 127.0.0.1; the client is the one nginx names in X-Forwarded-For,
+    # so the loopback check sees the real client. Nobody else may forward (spec: *Deployment assumptions*).
+    # It lives here rather than in uvicorn's flag so the tests take the same path as production.
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="127.0.0.1")
     app.state.config = config
     app.state.db_path = Path(data_dir) / "pollan.db"
     app.state.redis = redis

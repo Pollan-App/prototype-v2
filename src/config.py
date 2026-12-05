@@ -1,5 +1,6 @@
 """Configuration (spec: *Configuration*). Read once, at startup."""
 
+import ipaddress
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,7 @@ class Participation:
 
 @dataclass(frozen=True)
 class Config:
+    host: str = "0.0.0.0"
     port: int = 8000
     redis_port: int = 6391
     public_url: str = ""
@@ -40,12 +42,21 @@ def _text(check):
     return lambda v: type(v) is str and check(v)
 
 
+def _is_ip(v):
+    try:
+        ipaddress.ip_address(v)
+    except ValueError:
+        return False
+    return True
+
+
 def _one_of(*choices):
     return _text(lambda v: v in choices), " or ".join(f'"{c}"' for c in choices)
 
 
 # key -> (is it valid?, what a valid value is)
 _TOP_RULES = {
+    "host": (_text(_is_ip), "an IP address, such as 0.0.0.0 or 127.0.0.1"),
     "port": _int_from(1, 65535),
     "redis_port": _int_from(1, 65535),
     "public_url": (_text(lambda v: v == "" or v.startswith(("http://", "https://"))),

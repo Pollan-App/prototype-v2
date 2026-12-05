@@ -11,6 +11,7 @@ from tests.helpers import write_config
 EXAMPLE = Path(__file__).resolve().parents[2] / "data" / "config.example.toml"
 
 DEFAULTS = {
+    "host": "0.0.0.0",
     "port": 8000,
     "redis_port": 6391,
     "public_url": "",
@@ -46,8 +47,9 @@ def test_an_empty_file_gives_the_defaults(tmp_path):
 
 def test_values_are_read(tmp_path):
     config = load_config(write_config(
-        tmp_path / "config.toml", port=9000, redis_port=9001, fingerprint_policy="block",
+        tmp_path / "config.toml", host="127.0.0.1", port=9000, redis_port=9001, fingerprint_policy="block",
         participation__mode="fraction", participation__min_fraction=0.75))
+    assert config.host == "127.0.0.1"
     assert config.port == 9000
     assert config.redis_port == 9001
     assert config.fingerprint_policy == "block"
@@ -56,6 +58,7 @@ def test_values_are_read(tmp_path):
 
 
 @pytest.mark.parametrize("key, value", [
+    ("host", "0.0.0.0"), ("host", "127.0.0.1"), ("host", "192.168.1.57"), ("host", "::1"),
     ("port", 1), ("port", 65535),
     ("min_password_length", 6), ("min_password_length", 128),
     ("token_ttl_hours", 1), ("token_ttl_hours", 168),
@@ -72,6 +75,7 @@ def test_boundary_values_are_accepted(tmp_path, key, value):
 
 
 @pytest.mark.parametrize("key, value", [
+    ("host", "localhost"), ("host", ""), ("host", "256.0.0.1"), ("host", 127),
     ("port", 0), ("port", 65536), ("port", "8000"),
     ("redis_port", 0), ("redis_port", 65536),
     ("min_password_length", 5), ("min_password_length", 129),

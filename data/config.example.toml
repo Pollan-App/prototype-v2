@@ -1,5 +1,6 @@
 # Copy to data/config.toml and edit. Read once, at startup.
 
+host = "0.0.0.0"                    # the address to bind; behind nginx: "127.0.0.1"
 port = 8000
 redis_port = 6391
 public_url = ""                     # the address participants open; empty: worked out from the LAN address

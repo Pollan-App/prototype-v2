@@ -37,6 +37,14 @@ Run `create-host` before `seed`: the sample poll is only created once a host exi
 .venv/bin/python -m src end-server                  # stops the server, and Redis if --start-redis started it
 ```
 
+## Running behind nginx
+
+On the Pi, dnsmasq points `pollan.com` at the Pi, nginx listens on port 80 and forwards to Pollan on `127.0.0.1:8000`, and systemd runs Pollan. The files for all three are in [Pollan-App/pollan-install](https://github.com/Pollan-App/pollan-install).
+
+- **nginx must send `proxy_set_header X-Forwarded-For $remote_addr;`** in every location, `/ws/` included. Pollan trusts that header only from 127.0.0.1, and uses it to tell the CLI on the Pi (which may end the session and stop the server without signing in) from everyone else. Without it, every device on the network counts as local.
+- `data/config.toml` sets `host = "127.0.0.1"`, so Pollan cannot be reached around nginx, `port = 8000` to match nginx, and `public_url = "http://pollan.com/"`, the address participants are shown.
+- systemd runs `.venv/bin/python -m src start --start-redis` from the repo folder, so everything stays in the repo's `data/`. Pollan then runs its own Redis, with append-only mode on and its data in `data/redis/`, so `redis-server` must be on the `PATH`; the distribution's own Redis service is not needed.
+
 ## Testing
 
 ```sh
