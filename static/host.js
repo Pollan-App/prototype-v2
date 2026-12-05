@@ -179,7 +179,14 @@ function hasCorrect(q) {
 // Every question type's tally, for the live view and the summary. reveal: mark the correct answer.
 // scale: the bar length that means "everyone" (the summary uses the number who responded).
 // responded: how many answered, for presenter mode's percentages.
-function tallyView(question, tally, { reveal = true, scale, responded = 0 } = {}) {
+function tallyView(question, tally, options = {}) {
+  // mean_credit is present only on a scored question, and null with no responses. It hints at the answer, so it waits for reveal.
+  const credit = options.reveal === false ? null : tally.mean_credit ?? null;
+  return h('div', {}, typeTally(question, tally, options),
+    credit === null ? '' : h('p', { class: 'mute' }, `Average credit: ${Math.round(credit * 100)}%`));
+}
+
+function typeTally(question, tally, { reveal = true, scale, responded = 0 } = {}) {
   const type = question.type;
   if (type === 'mcq' || type === 'msq') return chart(tally.labels, tally.counts, reveal ? tally.correct : [], scale, responded);
   if (type === 'slider') {
@@ -551,7 +558,7 @@ function renderSummary(sid, s) {
     h('tbody', {}, everyone.map(p => h('tr', { class: p.present ? '' : 'mute' },
       h('td', {}, fullName(p)), h('td', {}, p.email), h('td', {}, p.present ? 'present' : 'absent'),
       h('td', {}, `${p.responded} of ${att.question_total}`),
-      scores ? h('td', {}, scores[p.email] ?? 0) : '',
+      scores ? h('td', {}, (scores[p.email] ?? 0).toFixed(2)) : '',
       h('td', { class: shared.has(p.email) ? 'warn' : '' }, shared.has(p.email) ? 'Shared device' : '–'))))));
   show(
     h('div', { class: 'card' },

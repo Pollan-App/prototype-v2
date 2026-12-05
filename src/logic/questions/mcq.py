@@ -25,7 +25,7 @@ class Choice(QuestionType):
         """The option indexes a stored submission picks."""
         raise NotImplementedError
 
-    def tally(self, data, responses):
+    def count(self, data, responses):
         counts = [0] * len(data["options"])
         for response in responses:
             for index in self.chosen(response["submission"]):
@@ -43,7 +43,7 @@ class Mcq(Choice):
         return submission
 
     def grade(self, data, submission):
-        return submission in data["correct"]
+        return 1 if submission in data["correct"] else 0
 
     def chosen(self, submission):
         return [submission]

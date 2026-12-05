@@ -20,9 +20,10 @@ class Order(QuestionType):
         return True
 
     def grade(self, data, submission):
-        return submission == list(range(len(data["options"])))
+        """The share of options in their correct position."""
+        return sum(index == position for position, index in enumerate(submission)) / len(submission)
 
-    def tally(self, data, responses):
+    def count(self, data, responses):
         options = data["options"]
         totals = [0] * len(options)
         for response in responses:

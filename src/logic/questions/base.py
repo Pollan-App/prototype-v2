@@ -85,8 +85,9 @@ class QuestionType:
     validate_fields(data)             the normalized data, or DefinitionError
     validate_submission(data, value)  the form that is stored, or SubmissionError
     is_scored(data)                   whether the question has a correct answer
-    grade(data, submission)           whether a stored submission is correct
-    tally(data, responses)            responses are {email, first_name, last_name, submission, timestamp}
+    grade(data, submission)           a scored question's credit for a stored submission, from 0 to 1
+    count(data, responses)            the type's own tally; responses are
+                                      {email, first_name, last_name, submission, timestamp}
     readable(data, submission)        a stored submission as text, for the CSV
     random_submission(public)         a valid submission made from the public view, for `simulate`
     """
@@ -100,6 +101,15 @@ class QuestionType:
                 name = key if is_text(key) else ascii(key)
                 raise DefinitionError(name, f"unknown field {name}")
         return self.validate_fields(data)
+
+    def tally(self, data, responses):
+        """What the host's live view and the summary show (spec: *Tallies*): the type's own counts and,
+        when the question is scored, `mean_credit`, the unrounded average credit, or None with no responses."""
+        result = self.count(data, responses)
+        if self.is_scored(data):
+            credits = [self.grade(data, r["submission"]) for r in responses]
+            result["mean_credit"] = sum(credits) / len(credits) if credits else None
+        return result
 
     def public_view(self, data):
         """What participants get of the definition: everything but the correct answer."""

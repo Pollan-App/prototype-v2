@@ -24,9 +24,9 @@ class Frq(QuestionType):
         return False
 
     def grade(self, data, submission):
-        return False
+        return 0
 
-    def tally(self, data, responses):
+    def count(self, data, responses):
         spellings = {}  # normalized text -> how often each spelling of it was sent
         for response in responses:
             text = response["submission"]
