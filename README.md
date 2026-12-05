@@ -29,6 +29,8 @@ Run `create-host` before `seed`: the sample poll is only created once a host exi
 
 Both pages have an Auto / Light / Dark switch in the top bar. Each browser remembers its own choice, and Auto follows the device's setting.
 
+The host page has a **Presenter mode** button in the top bar for sharing your screen with participants (`P` toggles it, `Esc` leaves it). It shows no names, emails, roster, device warnings or attendance figures; bars show percentages, and the type is bigger. Each browser remembers it. It only changes what is drawn: the page still receives everything.
+
 **Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.
 
 **Demo.** `seed` creates `p01@example.test` to `p30@example.test`, all with password `pollan-demo`. Start a session from the host page, then, in another terminal:

@@ -1,6 +1,8 @@
 const auth = makeAuth('pollan.host', 'host');
 const app = $('#app');
 let ws = null, openSid = null, reveal = false, blocked = [];
+let host = null;     // the signed-in host's account
+let redraw = null;   // draws the view on screen again from the data it already has; null means fetch it again (route)
 
 $('#logout').onclick = () => auth.logout();
 $('#stop-server').onclick = () => stopServer();
@@ -9,6 +11,50 @@ function closeSocket() { if (ws) { ws.onclose = null; ws.close(); ws = null; } o
 function show(...nodes) { app.replaceChildren(...nodes); }
 const groupLabel = (g) => g || 'No group (anyone signed in)';
 const nameWithEmail = (p) => `${fullName(p)} (${p.email})`;
+
+// ---- presenter mode (spec: *Pages*) ----
+// For sharing this screen with participants: no name, email, roster, device warning or attendance figure is drawn,
+// bars show percentages and the type is bigger. Views leave those parts out rather than hiding them with CSS, so
+// nothing can show while the screen is shared. The page still receives everything. Stored per browser.
+
+const PRESENTER_KEY = 'pollan.presenter';
+function savedPresenter() {
+  try { return localStorage.getItem(PRESENTER_KEY) === '1'; } catch { return false; }
+}
+let presenter = savedPresenter();  // kept apart from storage so the mode still works when localStorage is blocked
+const presenting = () => presenter;
+// A person as shown on screen: name and email, or null in presenter mode. Every view that names someone uses it.
+const person = (p) => (presenter ? null : nameWithEmail(p));
+
+function setPresenter(on, remember = true) {
+  presenter = on;
+  if (remember) {
+    try { on ? localStorage.setItem(PRESENTER_KEY, '1') : localStorage.removeItem(PRESENTER_KEY); } catch { /* just not remembered */ }
+  }
+  applyPresenter();
+  if (redraw) redraw(); else if (host) route();
+}
+
+// The parts of the page outside the views: the body class (bigger type), the header toggle and the host's own name.
+function applyPresenter() {
+  document.body.classList.toggle('presenting', presenter);
+  const toggle = $('#presenter');
+  toggle.setAttribute('aria-pressed', String(presenter));
+  toggle.textContent = presenter ? 'Exit presenter mode' : 'Presenter mode';
+  $('#who').textContent = host && !presenter ? `Host · ${fullName(host)}` : 'Host';
+}
+
+$('#presenter').onclick = () => setPresenter(!presenter);
+// P toggles presenter mode and Esc leaves it, except while typing in a field.
+document.addEventListener('keydown', (e) => {
+  if (!host || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (e.key === 'Escape' && presenter) setPresenter(false);
+  else if (e.key === 'p' || e.key === 'P') setPresenter(!presenter);
+});
+// another tab changed it
+window.addEventListener('storage', (e) => { if (e.key === PRESENTER_KEY && savedPresenter() !== presenter) setPresenter(savedPresenter(), false); });
+applyPresenter();
 
 // The "storage unavailable" banner (a 503 from next or end). It stays up across re-renders until a call works.
 function banner(text) {
@@ -42,6 +88,8 @@ async function stopServer() {
   try {
     await auth.api('/server/stop', { method: 'POST' });
     closeSocket();
+    host = null; redraw = null;  // nothing left to redraw, and the presenter shortcuts stop
+    $('#presenter').hidden = true;
     $('#bar').hidden = true;
     show(h('div', { class: 'card', style: 'max-width:560px' }, h('h1', {}, 'Server stopping'),
       h('p', { class: 'mute' }, 'Responses are being saved and the server is shutting down. Run start again to bring it back.')));
@@ -69,18 +117,22 @@ function exportButtons(sid, scored) {
 // ---- results, shared by the live view and the summary ----
 
 // Few answer choices: horizontal bars. Many (a slider, a long list): a histogram with the axes flipped.
-function chart(labels, counts, good, scale) {
+// responded: how many answered. In presenter mode each bar shows its share of them, and a full bar means all of them.
+function chart(labels, counts, good, scale, responded) {
   const biggest = Math.max(1, ...counts);
+  const pct = (n) => `${responded ? Math.round(n / responded * 100) : 0}%`;
   if (labels.length > 6) {
     const step = Math.ceil(labels.length / 12);  // thin out the labels so they stay readable
-    return h('div', { class: 'hist' }, labels.map((label, i) => h('div', { class: 'hist-col', title: `${label}: ${counts[i]}` },
-      h('div', { class: 'hist-count' }, counts[i] || ''),
+    const wide = presenting() && labels.length <= 20;  // room for a percentage above each column
+    return h('div', { class: 'hist' }, labels.map((label, i) => h('div', { class: 'hist-col', title: `${label}: ${counts[i]}` + (presenting() ? ` (${pct(counts[i])})` : '') },
+      h('div', { class: 'hist-count' }, counts[i] ? (wide ? pct(counts[i]) : counts[i]) : ''),
       h('div', { class: 'hist-bar-wrap' }, h('div', { class: 'hist-bar' + (good.includes(i) ? ' good' : ''), style: `height:${counts[i] / biggest * 100}%` })),
       h('div', { class: 'hist-label' }, i % step === 0 ? label : ''))));
   }
-  const top = scale || biggest;
+  const top = presenting() ? Math.max(1, responded) : scale || biggest;
   return h('div', { class: 'bars' }, labels.map((label, i) => h('div', { class: 'bar' + (good.includes(i) ? ' good' : '') },
-    h('div', { class: 'l' }, h('span', {}, label), h('span', {}, counts[i])),
+    h('div', { class: 'l' }, h('span', {}, label),
+      h('span', { class: 'val' }, presenting() ? [h('b', {}, pct(counts[i])), h('small', {}, ` ${counts[i]}`)] : counts[i])),
     h('div', { class: 't' }, h('div', { class: 'f', style: `width:${counts[i] / top * 100}%` })))));
 }
 
@@ -92,7 +144,7 @@ function wordCloud(groups) {
   const most = answers[0].count;
   return h('div', { class: 'cloud', 'aria-label': 'Word cloud' }, answers.map(({ text, count: n }) => {
     const chars = [...text], shown = chars.length > 60 ? chars.slice(0, 57).join('') + '…' : text;
-    const size = (16 + n / most * 34) * Math.min(1, 14 / Math.max(14, [...shown].length) + 0.35);
+    const size = (16 + n / most * 34) * Math.min(1, 14 / Math.max(14, [...shown].length) + 0.35) * (presenting() ? 1.6 : 1);
     return h('span', { title: `${text}: ${n}`, style: `font-size:${Math.max(15, size)}px;color:var(--w${wordColor(text)})` }, shown);
   }));
 }
@@ -109,10 +161,13 @@ function orderAnswer(items) {
   return h('div', { class: 'order-answer' }, h('b', {}, 'Correct order'), h('ol', {}, items.map(item => h('li', {}, ...rich(item)))));
 }
 
-// latest: [{email, first_name, last_name, text, timestamp}], newest first
+// latest: [{email, first_name, last_name, text, timestamp}], newest first. Presenter mode shows the texts alone.
 function responseList(latest) {
   if (!latest.length) return h('p', { class: 'mute' }, 'Answers will appear here.');
-  return h('div', { class: 'ans' }, latest.map(r => h('div', {}, ...rich(r.text), h('small', {}, nameWithEmail(r)))));
+  return h('div', { class: 'ans' }, latest.map(r => {
+    const who = person(r);
+    return h('div', {}, ...rich(r.text), who ? h('small', {}, who) : '');
+  }));
 }
 
 // Whether a question has an answer to show: a non-empty `correct`, a slider's number, or any order question.
@@ -123,13 +178,14 @@ function hasCorrect(q) {
 
 // Every question type's tally, for the live view and the summary. reveal: mark the correct answer.
 // scale: the bar length that means "everyone" (the summary uses the number who responded).
-function tallyView(question, tally, { reveal = true, scale } = {}) {
+// responded: how many answered, for presenter mode's percentages.
+function tallyView(question, tally, { reveal = true, scale, responded = 0 } = {}) {
   const type = question.type;
-  if (type === 'mcq' || type === 'msq') return chart(tally.labels, tally.counts, reveal ? tally.correct : [], scale);
+  if (type === 'mcq' || type === 'msq') return chart(tally.labels, tally.counts, reveal ? tally.correct : [], scale, responded);
   if (type === 'slider') {
     if (!tally.values.length) return h('p', { class: 'empty' }, 'Nobody has answered yet.');
     const good = reveal && tally.correct !== null ? tally.values.map(([v], i) => v === tally.correct ? i : -1).filter(i => i >= 0) : [];
-    return h('div', {}, chart(tally.values.map(([v]) => String(v)), tally.values.map(([, n]) => n), good, scale),
+    return h('div', {}, chart(tally.values.map(([v]) => String(v)), tally.values.map(([, n]) => n), good, scale, responded),
       reveal && tally.correct !== null ? h('p', { class: 'mute' }, `Answer: ${tally.correct}`) : '');
   }
   if (type === 'order') {
@@ -137,7 +193,7 @@ function tallyView(question, tally, { reveal = true, scale } = {}) {
     const rows = tally.labels.map((label, i) => [label, tally.mean_position[i]])
       .sort((a, b) => (a[1] ?? Infinity) - (b[1] ?? Infinity));
     return h('div', {},
-      h('div', { class: 'scroll' }, h('table', {},
+      h('div', { class: 'scroll' }, h('table', { class: 'order-table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Average position'))),
         h('tbody', {}, rows.map(([label, mean]) => h('tr', {}, h('td', {}, ...rich(label)), h('td', {}, mean === null ? '–' : mean.toFixed(1))))))),
       reveal ? orderAnswer(tally.labels) : '');
@@ -214,16 +270,18 @@ function liveSession(sid) {
 }
 
 function renderLive(v) {
+  redraw = () => renderLive(v);
   const s = v.session, q = v.question;
   const names = Object.fromEntries(v.people.map(p => [p.email, nameWithEmail(p)]));
   const nameOf = (e) => names[e] || e;
   const flags = [];
-  if (v.shared_devices.length) {
+  // device warnings name people, so presenter mode draws none (the summary still has the device report)
+  if (!presenting() && v.shared_devices.length) {
     flags.push(h('div', { class: 'flag', role: 'alert' }, h('b', {}, 'Shared device detected'),
       v.shared_devices.map(d => d.emails.map(nameOf).join(' and ')).join('; '),
       ' answered from the same device. Review before exporting attendance.'));
   }
-  if (blocked.length) {
+  if (!presenting() && blocked.length) {
     flags.push(h('div', { class: 'flag', role: 'alert' }, h('b', {}, 'Device blocked'),
       blocked.map(a => `${nameOf(a.email)} tried to answer from ${a.also_seen_as.map(nameOf).join(' and ')}’s device`).join('; '), '.'));
   }
@@ -232,7 +290,7 @@ function renderLive(v) {
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('span', { class: 'pill live' }, 'Live'), tagPill(q.type)),
       h('span', { class: 'mute' }, `Question ${q.position} of ${q.total} · ${s.title} · ${groupLabel(s.group_name)}`)),
     h('div', { class: 'prompt host-prompt' }, ...rich(q.prompt)),
-    tallyView(q, v.tally, { reveal }),
+    tallyView(q, v.tally, { reveal, responded: v.responded }),
     h('div', { class: 'row split footer-row' },
       h('div', {}, h('b', {}, v.roster_size === null ? `${v.responded} answered` : `${v.responded} of ${v.roster_size} answered`),
         h('div', { class: 'mute small' }, `${v.connected} connected`)),
@@ -240,6 +298,8 @@ function renderLive(v) {
         hasCorrect(q) ? h('button', { class: 'btn', 'aria-pressed': String(reveal), onclick: () => { reveal = !reveal; renderLive(v); } }, reveal ? 'Hide answer' : 'Show answer') : '',
         h('button', { class: last ? 'btn danger' : 'btn', onclick: () => stop(s.session_id) }, 'End session'),
         last ? '' : h('button', { class: 'btn pri', onclick: next }, 'Next question'))));
+  // presenter mode leaves out the roster: only the question and its results
+  if (presenting()) return show(main);
   const flagged = new Set(v.shared_devices.flatMap(d => d.emails));
   const who = h('div', { class: 'card' }, h('h2', {}, 'Who answered'),
     v.people.length ? h('ul', { class: 'who' }, v.people.map(p => h('li', {},
@@ -375,7 +435,9 @@ async function groupsTab(gid) {
       h('div', {}, h('button', { class: 'btn pri', type: 'submit' }, 'Create group'))));
   const selected = groups.find(g => g.group_id === gid);
   show(h('div', { class: 'grid halves' }, list,
-    selected ? await groupEditor(selected.group_id, participants)
+    // the member list names every participant, so presenter mode leaves it out
+    presenting() ? h('div', { class: 'card' }, h('h2', {}, 'Members'), h('p', { class: 'mute' }, 'Members are hidden in presenter mode. Press Esc to leave it.'))
+    : selected ? await groupEditor(selected.group_id, participants)
       : h('div', { class: 'card' }, h('h2', {}, 'Members'), h('p', { class: 'mute' }, 'Pick a group to rename it or choose its participants.'))));
 }
 
@@ -416,12 +478,15 @@ async function groupEditor(gid, participants) {
 
 // ---- results: every session, and one session's summary ----
 
+// The Present column is an attendance figure, so presenter mode leaves it out.
 function sessionTable(sessions, extra) {
+  const present = !presenting();
   return h('div', { class: 'scroll' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['#', 'Poll', 'Group', 'Started', 'Status', 'Present', ...(extra ? [''] : [])].map(x => h('th', {}, x)))),
+    h('thead', {}, h('tr', {}, ['#', 'Poll', 'Group', 'Started', 'Status', ...(present ? ['Present'] : []), ...(extra ? [''] : [])].map(x => h('th', {}, x)))),
     h('tbody', {}, sessions.map(s => h('tr', extra ? {} : { class: 'click', tabindex: 0, onclick: () => { location.hash = '#/results/' + s.session_id; } },
       h('td', {}, s.session_id), h('td', {}, s.title), h('td', {}, groupLabel(s.group_name)), h('td', {}, fmtTime(s.start_time)),
-      h('td', { class: s.status === 'running' ? 'warn' : '' }, s.status), h('td', {}, s.roster_size === null ? s.present : `${s.present} / ${s.roster_size}`),
+      h('td', { class: s.status === 'running' ? 'warn' : '' }, s.status),
+      present ? h('td', {}, s.roster_size === null ? s.present : `${s.present} / ${s.roster_size}`) : '',
       extra ? h('td', {}, extra(s)) : '')))));
 }
 
@@ -454,18 +519,32 @@ function ruleText(rule, total) {
 async function summaryView(sid) {
   closeSocket();
   refreshRunning();
-  const s = await auth.api(`/sessions/${sid}/summary`);
+  renderSummary(sid, await auth.api(`/sessions/${sid}/summary`));
+}
+
+// One session's results from its summary `s`. Presenter mode keeps only the title, the group and the questions.
+function renderSummary(sid, s) {
+  redraw = () => renderSummary(sid, s);
   const sess = s.session, att = s.attendance;
-  const everyone = [...att.present.map(p => ({ ...p, present: true })), ...att.absent.map(p => ({ ...p, present: false, responded: 0 }))].sort(byName);
-  const names = Object.fromEntries(everyone.map(p => [p.email, nameWithEmail(p)]));
-  const scores = s.scores ? Object.fromEntries(s.scores.participants.map(p => [p.email, p.score])) : null;
   const questions = s.questions.map(q => h('div', { class: 'card' },
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('b', {}, `Q${q.position}`), tagPill(q.type)),
       h('span', { class: 'mute' }, q.opened ? `${q.responded} responses` : 'Not reached')),
-    h('div', { class: 'prompt', style: 'margin:10px 0 0' }, ...rich(q.prompt)),
-    tallyView(q, q.tally, { scale: Math.max(1, q.responded) }),
+    h('div', { class: 'prompt' + (presenting() ? ' host-prompt' : ''), style: 'margin:10px 0 0' }, ...rich(q.prompt)),
+    tallyView(q, q.tally, { scale: Math.max(1, q.responded), responded: q.responded }),
     ((q.type === 'mcq' || q.type === 'msq') && !q.tally.correct.length) || (q.type === 'slider' && q.tally.correct === null)
       ? h('p', { class: 'mute' }, 'No correct answer marked: not scored.') : ''));
+  const links = h('div', { class: 'row', style: 'margin-top:12px' },
+    sess.status === 'running' ? h('a', { class: 'btn', href: '#/run/' + sid }, 'Back to the live view') : h('a', { class: 'btn', href: '#/run' }, 'Start new session'),
+    h('a', { class: 'btn', href: '#/results' }, 'All sessions'));
+  if (presenting()) {
+    return show(h('div', { class: 'card' },
+      h('h1', {}, sess.title), h('p', { class: 'mute' }, groupLabel(sess.group_name)),
+      h('p', { class: 'presenter-note' }, 'Names, attendance and the device report are hidden. Press Esc to leave presenter mode.'), links),
+      ...questions);
+  }
+  const everyone = [...att.present.map(p => ({ ...p, present: true })), ...att.absent.map(p => ({ ...p, present: false, responded: 0 }))].sort(byName);
+  const names = Object.fromEntries(everyone.map(p => [p.email, nameWithEmail(p)]));
+  const scores = s.scores ? Object.fromEntries(s.scores.participants.map(p => [p.email, p.score])) : null;
   const shared = new Set(s.shared_devices.flatMap(d => d.emails));
   const table = h('div', { class: 'scroll' }, h('table', {},
     h('thead', {}, h('tr', {}, ['Participant', 'Email', 'Status', 'Answered', ...(scores ? [`Score (of ${s.scores.scored_total})`] : []), 'Device'].map(x => h('th', {}, x)))),
@@ -484,9 +563,7 @@ async function summaryView(sid) {
         h('br'), ruleText(sess.rule, att.question_total), scores ? '' : ' This poll has no scored questions.'),
       everyone.length ? h('div', { class: 'chips', 'aria-label': 'Attendance' }, everyone.map(p => h('span', { class: 'chip' + (p.present ? ' on' : ''), title: `${names[p.email]}: ${p.present ? 'present' : 'absent'}` }, fullName(p)))) : '',
       exportButtons(sid, s.scores !== null),
-      h('div', { class: 'row', style: 'margin-top:12px' },
-        sess.status === 'running' ? h('a', { class: 'btn', href: '#/run/' + sid }, 'Back to the live view') : h('a', { class: 'btn', href: '#/run' }, 'Start new session'),
-        h('a', { class: 'btn', href: '#/results' }, 'All sessions'))),
+      links),
     s.shared_devices.length ? h('div', { class: 'flag', style: 'margin-top:16px', role: 'alert' }, h('b', {}, 'Device report'),
       s.shared_devices.map(d => h('div', {}, `${d.emails.map(e => names[e] || e).join(' and ')} answered from the same device (${d.responses} responses).`)),
       h('div', { class: 'small' }, 'A device check is an estimate, not proof.')) : '',
@@ -497,6 +574,7 @@ async function summaryView(sid) {
 // ---- routing ----
 
 function route() {
+  redraw = null;  // set again by a view that can redraw itself without fetching (the live view and the summary)
   const [, tab = 'run', id] = location.hash.match(/^#\/(\w+)(?:\/(\d+))?/) || [];
   document.querySelectorAll('[data-tab]').forEach(a => a.toggleAttribute('aria-current', false));
   const link = $(`[data-tab="${tab}"]`);
@@ -511,8 +589,10 @@ function route() {
 }
 
 function start(account) {
-  $('#who').textContent = `Host · ${fullName(account)}`;
+  host = account;
+  applyPresenter();
   $('#bar').hidden = false;
+  $('#presenter').hidden = false;
   $('#logout').hidden = false;
   $('#stop-server').hidden = false;
   window.onhashchange = route;

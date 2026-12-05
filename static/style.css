@@ -273,3 +273,20 @@ pre.code {
 .seg button:hover:not([aria-pressed=true]) { color: var(--ink); background: var(--bg); }
 .seg button[aria-pressed=true] { background: var(--acc); color: var(--acc-t); }
 .theme-switch button { padding: 4px 10px; font-size: 13px; }
+
+/* presenter mode (host page): bigger type for a shared screen, and bars that show percentages.
+   host.js leaves names and attendance out of the page; nothing here hides them. */
+#presenter[aria-pressed=true] { background: var(--acc); color: var(--acc-t); border-color: var(--acc); }
+.bar .val b { font-weight: 700; }
+.bar .val small { color: var(--mute); font-size: inherit; }
+.presenter-note { color: var(--mute); font-size: 14px; }
+body.presenting main { max-width: 1400px; }
+body.presenting .host-prompt { font-size: clamp(30px, 4vw, 58px); line-height: 1.2; }
+body.presenting .bars { gap: 18px; }
+body.presenting .bar .l { font-size: clamp(18px, 2.4vw, 32px); }
+body.presenting .bar .t { height: 44px; border-radius: 10px; }
+body.presenting .hist-bar-wrap { height: 320px; }
+body.presenting .hist-count, body.presenting .hist-label { font-size: 16px; }
+body.presenting .cloud { min-height: 280px; }
+body.presenting .ans { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); max-height: none; font-size: clamp(18px, 2vw, 30px); }
+body.presenting .order-answer, body.presenting .order-table td { font-size: clamp(18px, 2vw, 28px); }
