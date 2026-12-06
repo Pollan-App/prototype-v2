@@ -157,27 +157,47 @@ function withMath(text) {
   return out;
 }
 
+// A blank in a fill-in-the-blank prompt: three or more underscores, counted as src/logic/questions/fib.py does.
+// (A "g" regex keeps its position between calls, so use it with match and matchAll only, never .test().)
+const BLANKS = /_{3,}/g;
+const blankCount = (text) => (String(text).match(BLANKS) || []).length;
+
 // A prompt or answer as nodes: ``` fenced blocks become code (never math), other lines keep their line breaks.
-function rich(text) {
+// blank(i), when given, supplies the node that takes the place of blank i (0, 1, 2… through prose and code alike).
+function rich(text, blank = null) {
   const out = [];
+  let seen = 0;
+  const pieces = (line, math) => {
+    const plain = (s) => (math ? withMath(s) : [document.createTextNode(s)]);
+    if (!blank) return plain(line);
+    const nodes = [];
+    let last = 0;
+    for (const m of line.matchAll(BLANKS)) {
+      if (m.index > last) nodes.push(...plain(line.slice(last, m.index)));
+      nodes.push(blank(seen++));
+      last = m.index + m[0].length;
+    }
+    if (last < line.length) nodes.push(...plain(line.slice(last)));
+    return nodes;
+  };
   const parts = String(text).split(/^[ \t]*(?:```|~~~)[^\n]*$/m);  // even parts: prose, odd parts: code
   parts.forEach((part, i) => {
     if (i % 2) {
-      out.push(h('pre', { class: 'code' }, document.createTextNode(part.replace(/^\n|\n$/g, ''))));
+      out.push(h('pre', { class: 'code' }, ...pieces(part.replace(/^\n|\n$/g, ''), false)));
       return;
     }
     const lines = part.replace(/^\n+|\n+$/g, '').split('\n');
     if (lines.length === 1 && !lines[0]) return;
     const span = h('span', {});
-    lines.forEach((line, j) => { if (j) span.append(h('br')); span.append(...withMath(line)); });
+    lines.forEach((line, j) => { if (j) span.append(h('br')); span.append(...pieces(line, true)); });
     out.push(span);
   });
   return out;
 }
 
 // The Obsidian-style pill shown on every question, so people know how to answer it.
-const TYPE_TAGS = { mcq: '#choose-one', msq: '#choose-all', frq: '#free-response', slider: '#slider', order: '#ordering' };
-const TYPE_NAMES = { mcq: 'Multiple choice', msq: 'Choose all that apply', frq: 'Free response', slider: 'Slider', order: 'Ordering' };
+const TYPE_TAGS = { mcq: '#choose-one', msq: '#choose-all', frq: '#free-response', slider: '#slider', order: '#ordering', fib: '#fill-in-the-blank' };
+const TYPE_NAMES = { mcq: 'Multiple choice', msq: 'Choose all that apply', frq: 'Free response', slider: 'Slider', order: 'Ordering', fib: 'Fill in the blank' };
 function tagPill(type) {
   return h('span', { class: 'tag' }, TYPE_TAGS[type] || '#' + type);
 }

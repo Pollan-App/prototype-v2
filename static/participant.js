@@ -101,7 +101,8 @@ const errorText = {
 };
 
 // ---- one input per question type: input(q, mine, changed) returns { node, read() }, and read() returns
-// { submission } for the server or { error } for the participant. Add a type here and in src/logic/questions/. ----
+// { submission } for the server or { error } for the participant. An input that draws the prompt itself returns it
+// as `prompt` too. Add a type here and in src/logic/questions/. ----
 
 function choices(q, mine, changed) {
   const multi = q.type === 'msq';
@@ -156,18 +157,26 @@ function slider(q, mine) {
   };
 }
 
-// one box per blank, in the prompt's order; the answer is the list of texts. Some may stay empty, not all.
+// One box per blank, in the prompt where the blank is; the answer is the list of texts. Some may stay empty, not all.
+// It draws the prompt itself (`prompt`), so render() leaves its own out. Enter moves to the next box, and sends from the last.
 function fillBlanks(q, mine, changed) {
-  const boxes = Array.from({ length: q.blanks }, (_, i) => h('input', {
-    type: 'text', maxlength: 128, autocomplete: 'off', 'aria-label': `Blank ${i + 1}`, style: 'font-size:16px',
+  const n = q.blanks;
+  const boxes = Array.from({ length: n }, (_, i) => h('input', {
+    type: 'text', class: 'blank-box', maxlength: 128, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+    enterkeyhint: i < n - 1 ? 'next' : 'send', 'aria-label': n > 1 ? `Blank ${i + 1} of ${n}` : 'Blank',
     oninput: () => changed(filled()),
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); boxes[i + 1] ? boxes[i + 1].focus() : submit(); } },
   }));
   if (Array.isArray(mine)) boxes.forEach((box, i) => { box.value = mine[i] ?? ''; });
   const filled = () => boxes.some(box => box.value.trim());
   changed(filled());
+  // The server counts blanks with the same pattern, so the prompt holds one per box. Should a box find no place
+  // in it (underscores on a ``` fence line, which rich() drops), it goes under the prompt rather than going missing.
+  let placed = 0;
+  const prompt = h('div', { class: 'prompt' }, ...rich(q.prompt, (i) => boxes[i] ? (placed++, boxes[i]) : '___'));
   return {
-    node: h('div', { class: 'stack' }, boxes.map((box, i) => q.blanks > 1
-      ? h('label', { class: 'stack' }, h('span', { class: 'mute small' }, `Blank ${i + 1}`), box) : box)),
+    prompt,
+    node: placed < n ? h('div', { class: 'stack' }, boxes.slice(placed)) : '',
     read: () => filled() ? { submission: boxes.map(box => box.value) } : { error: 'Fill in at least one blank first.' },
   };
 }
@@ -354,7 +363,7 @@ function render() {
   S.input = inputs[q.type](q, S.saved, (ok) => { send.disabled = !ok; });
   show(h('div', { class: 'phone' }, ...head,
     h('div', { class: 'row' }, tagPill(q.type)),
-    h('div', { class: 'prompt' }, ...rich(q.prompt)),
+    S.input.prompt || h('div', { class: 'prompt' }, ...rich(q.prompt)),
     S.input.node, send,
     h('div', { id: 'status', class: 'status', role: 'status' })));
 }

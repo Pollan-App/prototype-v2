@@ -31,7 +31,9 @@ Both pages have an Auto / Light / Dark switch in the top bar. Each browser remem
 
 The host page has a **Presenter mode** button in the top bar for sharing your screen with participants (`P` toggles it, `Esc` leaves it). It shows no names, emails, roster, device warnings or attendance figures; bars show percentages, and the type is bigger. Each browser remembers it. It only changes what is drawn: the page still receives everything.
 
-Written answers (free response) show as a **Word cloud**, a **List** of the newest 500 with who wrote each, or **Both**, live and in the summary. Each browser remembers the choice. In presenter mode the list shows the answers without names.
+Written answers (free response and fill in the blank) show as a **Word cloud**, a **List** of the newest 500 with who wrote each, or **Both**, live and in the summary. Each browser remembers the choice. In presenter mode the list shows the answers without names.
+
+In a fill-in-the-blank question, participants type into a box where each blank sits in the prompt. For a scored one the host sees, after **Show answer** (and always in the summary), one bar per blank with the share who got it right, the accepted spellings (live only), and each answer's credit in the list.
 
 **Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.
 

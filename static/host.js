@@ -161,12 +161,27 @@ function orderAnswer(items) {
   return h('div', { class: 'order-answer' }, h('b', {}, 'Correct order'), h('ol', {}, items.map(item => h('li', {}, ...rich(item)))));
 }
 
-// latest: [{email, first_name, last_name, text, timestamp}], newest first, up to 500. Presenter mode shows the texts alone.
-function responseList(latest, tall = false) {
+// A question's prompt as nodes. A fib's blanks become markers, numbered when there are several.
+function promptNodes(q) {
+  if (q.type !== 'fib') return rich(q.prompt);
+  const total = blankCount(q.prompt);
+  return rich(q.prompt, (i) => h('span', { class: 'blank', role: 'img', 'aria-label': `blank ${i + 1}` }, total > 1 ? String(i + 1) : '  '));
+}
+
+// What each blank of a fib accepts, in order. correct: one list of spellings per blank.
+function acceptedAnswers(correct) {
+  return h('div', { class: 'order-answer' }, h('b', {}, 'Accepted answers'),
+    h('ol', {}, correct.map(spellings => h('li', {}, spellings.join('  ·  ')))));
+}
+
+// latest: [{email, first_name, last_name, text, timestamp, credit?}], newest first, up to 500; a scored fib's entries
+// carry credit, shown with 2 decimals when showCredit. Presenter mode shows the texts alone.
+function responseList(latest, tall = false, showCredit = false) {
   if (!latest.length) return h('p', { class: 'mute' }, 'Answers will appear here.');
   return h('div', { class: 'ans' + (tall ? ' tall' : ''), tabindex: 0, 'aria-label': 'Answers' }, latest.map(r => {
     const who = person(r);
-    return h('div', {}, ...rich(r.text), who ? h('small', {}, who) : '');
+    const credit = showCredit && r.credit !== undefined ? h('span', { class: 'credit' }, `Credit ${r.credit.toFixed(2)}`) : '';
+    return h('div', {}, ...rich(r.text), who || credit ? h('small', {}, credit, who && credit ? ' · ' : '', who || '') : '');
   }));
 }
 
@@ -184,8 +199,8 @@ function segmented(options, current, onPick, label) {
 
 // The written-answer list (spec: *Tallies*): a word cloud from groups, the latest list, or both, as the host picks.
 // The choice is page-wide: picking it in one card changes every card. Only the cloud and list are redrawn, so the
-// button just pressed keeps focus.
-function writtenAnswers(tally) {
+// button just pressed keeps focus. showCredit: show each entry's credit, when it has one.
+function writtenAnswers(tally, showCredit = false) {
   const seg = segmented([['cloud', 'Word cloud'], ['list', 'List'], ['both', 'Both']], answersView, pickAnswersView, 'Show answers as');
   const body = h('div', {});
   const holder = h('div', { class: 'written' }, h('div', { class: 'answers-head' }, h('h2', {}, 'Answers'), seg), body);
@@ -193,7 +208,7 @@ function writtenAnswers(tally) {
     for (const button of seg.children) button.setAttribute('aria-pressed', String(button.dataset.value === answersView));
     body.replaceChildren(
       answersView === 'list' ? '' : wordCloud(tally.groups),
-      answersView === 'cloud' ? '' : responseList(tally.latest, answersView === 'list'));
+      answersView === 'cloud' ? '' : responseList(tally.latest, answersView === 'list', showCredit));
   };
   holder.showView();
   return holder;
@@ -239,6 +254,15 @@ function typeTally(question, tally, { reveal = true, scale, responded = 0 } = {}
         h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Average position'))),
         h('tbody', {}, rows.map(([label, mean]) => h('tr', {}, h('td', {}, ...rich(label)), h('td', {}, mean === null ? '–' : mean.toFixed(1))))))),
       reveal ? orderAnswer(tally.labels) : '');
+  }
+  if (type === 'fib' && tally.right) {
+    // scored: one bar per blank, the share of those who responded that got it right. Like mean_credit, the bars,
+    // each answer's credit and the accepted spellings hint at the answer, so they wait for reveal.
+    if (!reveal) return writtenAnswers(tally);
+    const labels = tally.right.map((_, i) => tally.blanks > 1 ? `Blank ${i + 1} right` : 'Right');
+    return h('div', {}, chart(labels, tally.right, [], Math.max(1, responded), responded),
+      Array.isArray(question.correct) && question.correct.length ? acceptedAnswers(question.correct) : '',
+      writtenAnswers(tally, true));
   }
   return writtenAnswers(tally);
 }
@@ -350,7 +374,7 @@ function drawLive(v) {
   const main = h('div', { class: 'card live-card' },
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('span', { class: 'pill live' }, 'Live'), tagPill(q.type)),
       h('span', { class: 'mute' }, `Question ${q.position} of ${q.total} · ${s.title} · ${groupLabel(s.group_name)}`)),
-    h('div', { class: 'prompt host-prompt' }, ...rich(q.prompt)),
+    h('div', { class: 'prompt host-prompt' }, ...promptNodes(q)),
     tallyView(q, v.tally, { reveal, responded: v.responded }),
     h('div', { class: 'row split footer-row' },
       h('div', {}, h('b', {}, v.roster_size === null ? `${v.responded} answered` : `${v.responded} of ${v.roster_size} answered`),
@@ -380,6 +404,7 @@ const EXAMPLE = JSON.stringify({
     { type: 'frq', prompt: 'In one or two words: what\'s the hardest part of concurrency?' },
     { type: 'slider', prompt: 'How many threads did your solution use?', min: 1, max: 16, correct: 4 },
     { type: 'order', prompt: 'Order these from fastest to slowest', options: ['$O(1)$', '$O(\\log n)$', '$O(n)$'] },
+    { type: 'fib', prompt: 'A ___ is last in, first out; a ___ is first in, first out.', correct: [['stack'], ['queue', 'line']] },
   ],
 }, null, 2);
 let draft = EXAMPLE;
@@ -392,13 +417,15 @@ function editableJson(poll) {
 function questionList(questions) {
   const choice = (q) => q.type === 'mcq' || q.type === 'msq';
   return h('ol', { class: 'preview' }, questions.map(q => h('li', {},
-    h('b', {}, ...rich(q.prompt)), h('br'),
+    h('b', {}, ...promptNodes(q)), h('br'),
     h('span', { class: 'mute' }, TYPE_NAMES[q.type] || q.type,
       choice(q) ? ` · ${q.options.length} options` : '',
       choice(q) && q.correct.length ? ' · correct: ' + q.correct.map(i => q.options[i]).join(', ') : '',
       q.type === 'slider' ? ` · ${q.min} to ${q.max}` + (q.correct !== null ? `, answer ${q.correct}` : '') : '',
       q.type === 'order' ? ` · ${q.options.length} items` : '',
-      (choice(q) && !q.correct.length) || (q.type === 'slider' && q.correct === null) ? ' · not scored' : ''))));
+      q.type === 'fib' ? ` · ${blankCount(q.prompt)} blank${blankCount(q.prompt) === 1 ? '' : 's'}` : '',
+      q.type === 'fib' && q.correct.length ? ' · accepts: ' + q.correct.map(spellings => spellings.join(' / ')).join('; ') : '',
+      ((choice(q) || q.type === 'fib') && !q.correct.length) || (q.type === 'slider' && q.correct === null) ? ' · not scored' : ''))));
 }
 
 async function pollsTab() {
@@ -590,10 +617,11 @@ function renderSummary(sid, s) {
   const questions = s.questions.map(q => h('div', { class: 'card' },
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('b', {}, `Q${q.position}`), tagPill(q.type)),
       h('span', { class: 'mute' }, q.opened ? `${q.responded} responses` : 'Not reached')),
-    h('div', { class: 'prompt' + (presenting() ? ' host-prompt' : ''), style: 'margin:10px 0 0' }, ...rich(q.prompt)),
+    h('div', { class: 'prompt' + (presenting() ? ' host-prompt' : ''), style: 'margin:10px 0 0' }, ...promptNodes(q)),
     tallyView(q, q.tally, { scale: Math.max(1, q.responded), responded: q.responded }),
     ((q.type === 'mcq' || q.type === 'msq') && !q.tally.correct.length) || (q.type === 'slider' && q.tally.correct === null)
-      ? h('p', { class: 'mute' }, 'No correct answer marked: not scored.') : ''));
+      ? h('p', { class: 'mute' }, 'No correct answer marked: not scored.')
+      : q.type === 'fib' && !q.tally.right ? h('p', { class: 'mute' }, 'No accepted answers given: not scored.') : ''));
   const links = h('div', { class: 'row', style: 'margin-top:12px' },
     sess.status === 'running' ? h('a', { class: 'btn', href: '#/run/' + sid }, 'Back to the live view') : h('a', { class: 'btn', href: '#/run' }, 'Start new session'),
     h('a', { class: 'btn', href: '#/results' }, 'All sessions'));
