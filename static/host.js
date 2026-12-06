@@ -396,7 +396,7 @@ function drawLive(v) {
   show(...flags, h('div', { class: 'grid' }, main, who));
 }
 
-// ---- polls: a poll as JSON, until there is a question builder ----
+// ---- polls: the builder (builder.js) or a poll as JSON ----
 
 const EXAMPLE = JSON.stringify({
   title: 'Week 9: Concurrency check-in',
@@ -430,6 +430,8 @@ function questionList(questions) {
       ((choice(q) || q.type === 'fib') && !q.correct.length) || (q.type === 'slider' && q.correct === null) ? ' · not scored' : ''))));
 }
 
+let pollsMode = 'build';  // the Polls tab's editor: 'build' (the builder) or 'json' (the JSON box)
+
 async function pollsTab() {
   closeSocket();
   refreshRunning();
@@ -437,40 +439,57 @@ async function pollsTab() {
   const box = h('textarea', { class: 'code', 'aria-label': 'Poll as JSON', spellcheck: 'false' });
   box.value = draft;
   box.oninput = () => { draft = box.value; };
-  const preview = h('div', {}, h('p', { class: 'mute' }, 'Pick a saved poll to edit it, or save the JSON on the left as a new poll. Each question has a ',
-    h('code', {}, 'type'), ': ', Object.entries(TYPE_NAMES).map(([t, n], i) => [i ? ', ' : '', h('code', {}, t), ` (${n.toLowerCase()})`]), '.'));
+  const preview = h('div', {}, h('p', { class: 'mute' }, pollsMode === 'build'
+    ? 'Pick a saved poll to see its questions, edit it in the builder, rename, copy or delete it.'
+    : ['Pick a saved poll to edit it, or save the JSON on the left as a new poll. Each question has a ',
+      h('code', {}, 'type'), ': ', Object.entries(TYPE_NAMES).map(([t, n], i) => [i ? ', ' : '', h('code', {}, t), ` (${n.toLowerCase()})`]), '.']));
   const failed = (what, e) => preview.replaceChildren(h('div', { class: 'err', role: 'alert' }, h('b', {}, what), h('br'), ...errorNodes(e)));
   const parsed = () => {
     try { return JSON.parse(box.value); }
     catch (e) { throw Object.assign(new Error('This isn’t valid JSON: ' + e.message), { field: null }); }
   };
   const refresh = async () => { list.replaceWith(list = pollTable(await auth.api('/polls'), select)); };
+  const builder = pollsMode === 'build' ? pollBuilder({ onSaved: (p) => { select(p); refresh(); } }) : null;
+  // a rename or delete of the poll the builder is editing
+  const builderSees = (pollId, title, oldTitle) => { if (builderPollChanged(pollId, title, oldTitle) && builder) builder.redraw(); };
+  const toBuilder = (p) => { editInBuilder(p); pollsMode = 'build'; pollsTab(); };
 
-  // a poll the server sent back: show it, load its JSON, and offer what can be done with it
+  // a poll the server sent back: show it and offer what can be done with it. The JSON box loads its JSON.
   function select(poll, note) {
-    draft = box.value = editableJson(poll);
+    if (pollsMode === 'json') draft = box.value = editableJson(poll);
     const act = (label, attrs, fn) => h('button', { class: 'btn small', ...attrs, onclick: fn }, label);
+    const usedNote = { disabled: poll.used, title: poll.used ? 'This poll was used in a session' : null };
     preview.replaceChildren(
       h('div', { class: 'ok' }, h('b', {}, note || poll.title), poll.used ? h('div', { class: 'small mute' }, 'Used in a session: its questions can’t change.') : ''),
       h('div', { class: 'row', style: 'margin:12px 0' },
-        act('Save changes', { disabled: poll.used, title: poll.used ? 'This poll was used in a session' : null }, async () => {
+        pollsMode === 'json' ? act('Save changes', usedNote, async () => {
           try { const p = await auth.api(`/polls/${poll.poll_id}`, { method: 'PUT', body: parsed() }); select(p, `Saved “${p.title}”`); refresh(); }
           catch (e) { failed('Couldn’t save the changes.', e); }
-        }),
+        }) : '',
+        // a used poll is frozen, so the builder gets an unused copy, which its Save changes replaces
+        poll.used ? act('Edit a copy in the builder', {}, async () => {
+          if (!builderMayReplace()) return;
+          try { const p = await auth.api(`/polls/${poll.poll_id}/duplicate`, { method: 'POST', body: {} }); toBuilder(p); }
+          catch (e) { failed('Couldn’t copy the poll.', e); }
+        }) : act('Edit in the builder', {}, () => { if (builderMayReplace()) toBuilder(poll); }),
         act('Rename', {}, async () => {
           const title = prompt('New name for the poll', poll.title);
           if (title === null) return;
-          try { const p = await auth.api(`/polls/${poll.poll_id}`, { method: 'PATCH', body: { title } }); select(p, `Renamed to “${p.title}”`); refresh(); }
-          catch (e) { failed('Couldn’t rename the poll.', e); }
+          try {
+            const p = await auth.api(`/polls/${poll.poll_id}`, { method: 'PATCH', body: { title } });
+            builderSees(p.poll_id, p.title, poll.title); select(p, `Renamed to “${p.title}”`); refresh();
+          } catch (e) { failed('Couldn’t rename the poll.', e); }
         }),
         act('Duplicate', {}, async () => {
           try { const p = await auth.api(`/polls/${poll.poll_id}/duplicate`, { method: 'POST', body: {} }); select(p, `Made “${p.title}”`); refresh(); }
           catch (e) { failed('Couldn’t duplicate the poll.', e); }
         }),
-        act('Delete', { class: 'btn small danger', disabled: poll.used, title: poll.used ? 'This poll was used in a session' : null }, async () => {
+        act('Delete', { ...usedNote, class: 'btn small danger' }, async () => {
           if (!confirm(`Delete “${poll.title}”?`)) return;
-          try { await auth.api(`/polls/${poll.poll_id}`, { method: 'DELETE' }); preview.replaceChildren(h('div', { class: 'ok' }, `Deleted “${poll.title}”.`)); refresh(); }
-          catch (e) { failed('Couldn’t delete the poll.', e); }
+          try {
+            await auth.api(`/polls/${poll.poll_id}`, { method: 'DELETE' });
+            builderSees(poll.poll_id, null); preview.replaceChildren(h('div', { class: 'ok' }, `Deleted “${poll.title}”.`)); refresh();
+          } catch (e) { failed('Couldn’t delete the poll.', e); }
         })),
       questionList(poll.questions));
   }
@@ -480,13 +499,17 @@ async function pollsTab() {
     catch (e) { failed('Couldn’t save this poll.', e); }
   };
   let list = pollTable(polls, select);
-  show(h('div', { class: 'grid halves' },
+  const switcher = h('div', { style: 'margin-bottom:16px' },
+    segmented([['build', 'Builder'], ['json', 'JSON']], pollsMode, (v) => { if (v !== pollsMode) { pollsMode = v; pollsTab(); } }, 'Write polls with'));
+  const previewCard = h('div', { class: 'card' }, h('h2', {}, 'Preview'), preview);
+  if (builder) return show(switcher, h('div', { class: 'grid' }, builder, h('div', {}, previewCard, list)));
+  show(switcher, h('div', { class: 'grid halves' },
     h('div', { class: 'card' }, h('h2', {}, 'Poll JSON'),
       h('p', { class: 'mute', style: 'margin-top:0' }, 'Edit the poll below, then save it. Prompts and options can use $LaTeX$ and ``` code blocks.'),
       box, h('div', { class: 'row', style: 'margin-top:12px' },
         h('button', { class: 'btn pri', onclick: save }, 'Save as new poll'),
         h('button', { class: 'btn', onclick: () => { draft = box.value = EXAMPLE; } }, 'Reset example'))),
-    h('div', { class: 'card' }, h('h2', {}, 'Preview'), preview)),
+    previewCard),
     list);
 }
 

@@ -33,6 +33,8 @@ The host page has a **Presenter mode** button in the top bar for sharing your sc
 
 Written answers (free response and fill in the blank) show as a **Word cloud**, a **List** of the newest 500 with who wrote each, or **Both**, live and in the summary. Each browser remembers the choice. In presenter mode the list shows the answers without names.
 
+The **Polls** tab makes polls with a **Builder**, a form for every question type, or as **JSON**. The builder keeps its draft in the browser until you start a new poll. If the server refuses the poll, the builder shows why beside the box at fault. A poll that has been run can't change: **Edit a copy in the builder** copies it and edits the copy.
+
 In a fill-in-the-blank question, participants type into a box where each blank sits in the prompt. For a scored one the host sees, after **Show answer** (and always in the summary), one bar per blank with the share who got it right, the accepted spellings (live only), and each answer's credit in the list.
 
 **Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.

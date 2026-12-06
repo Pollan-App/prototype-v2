@@ -307,3 +307,20 @@ body.presenting .hist-count, body.presenting .hist-label { font-size: 16px; }
 body.presenting .cloud { min-height: 280px; }
 body.presenting .ans { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); max-height: none; font-size: clamp(18px, 2vw, 30px); }
 body.presenting .order-answer, body.presenting .order-table td { font-size: clamp(18px, 2vw, 28px); }
+
+/* poll builder (host page, Polls tab) */
+.stack.tight { gap: 8px; }
+.qhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.qhead .num { font-weight: 700; font-size: 18px; }
+.qhead select { width: auto; flex: 1; min-width: 180px; max-width: 280px; }
+.qhead .tools { display: flex; gap: 6px; margin-left: auto; }
+.opt { display: flex; align-items: center; gap: 8px; }
+.opt input[type=text] { flex: 1; min-width: 0; }
+.opt input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex: none; }
+.opt .n { flex: none; width: 1.6rem; color: var(--mute); font-weight: 700; }
+.nums { display: flex; gap: 14px; flex-wrap: wrap; }
+.nums .field { width: 140px; }
+.builder .sub { font-weight: 600; }
+.add-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.field-err { padding: 8px 12px; font-size: 14px; }
+select.invalid { border-color: var(--bad); }

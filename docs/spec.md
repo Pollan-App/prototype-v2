@@ -434,7 +434,7 @@ Both pages have a light and a dark theme. The host page also has a presenter mod
 
 ## Changes `static/` needs
 
-The pages are a starting point, and these changes bring them in line with the spec. Items 1 to 8 are done (phase 8 in `TODO.md`), except the question builder in item 4; item 9 is not done.
+The pages are a starting point, and these changes bring them in line with the spec. All nine are done: items 1 to 8 in phase 8 of `TODO.md`, except the question builder in item 4, which came later with item 9.
 
 1. Rename the `user` role to `participant`, and "student" to "participant" in the text.
 2. Keep `first_name` and `last_name`, and list people by last name. Registration signs in by itself, so drop the login call that follows it, and read the account from `account` in the login body.
