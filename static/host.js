@@ -161,13 +161,48 @@ function orderAnswer(items) {
   return h('div', { class: 'order-answer' }, h('b', {}, 'Correct order'), h('ol', {}, items.map(item => h('li', {}, ...rich(item)))));
 }
 
-// latest: [{email, first_name, last_name, text, timestamp}], newest first. Presenter mode shows the texts alone.
-function responseList(latest) {
+// latest: [{email, first_name, last_name, text, timestamp}], newest first, up to 500. Presenter mode shows the texts alone.
+function responseList(latest, tall = false) {
   if (!latest.length) return h('p', { class: 'mute' }, 'Answers will appear here.');
-  return h('div', { class: 'ans' }, latest.map(r => {
+  return h('div', { class: 'ans' + (tall ? ' tall' : ''), tabindex: 0, 'aria-label': 'Answers' }, latest.map(r => {
     const who = person(r);
     return h('div', {}, ...rich(r.text), who ? h('small', {}, who) : '');
   }));
+}
+
+// How written answers are shown: 'cloud', 'list' or 'both'. Stored per browser, like the theme.
+const ANSWERS_VIEW_KEY = 'pollan.answersView';
+let answersView = 'both';
+try { answersView = localStorage.getItem(ANSWERS_VIEW_KEY) || 'both'; } catch { /* the default */ }
+
+// A row of buttons, one pressed, in unit A's .seg style. options: [[value, label], ...]. Each button carries
+// its value in data-value, so a caller can mark another one pressed without rebuilding the row (and losing focus).
+function segmented(options, current, onPick, label) {
+  return h('div', { class: 'seg', role: 'group', 'aria-label': label },
+    options.map(([value, text]) => h('button', { type: 'button', 'data-value': value, 'aria-pressed': String(value === current), onclick: () => onPick(value) }, text)));
+}
+
+// The written-answer list (spec: *Tallies*): a word cloud from groups, the latest list, or both, as the host picks.
+// The choice is page-wide: picking it in one card changes every card. Only the cloud and list are redrawn, so the
+// button just pressed keeps focus.
+function writtenAnswers(tally) {
+  const seg = segmented([['cloud', 'Word cloud'], ['list', 'List'], ['both', 'Both']], answersView, pickAnswersView, 'Show answers as');
+  const body = h('div', {});
+  const holder = h('div', { class: 'written' }, h('div', { class: 'answers-head' }, h('h2', {}, 'Answers'), seg), body);
+  holder.showView = () => {
+    for (const button of seg.children) button.setAttribute('aria-pressed', String(button.dataset.value === answersView));
+    body.replaceChildren(
+      answersView === 'list' ? '' : wordCloud(tally.groups),
+      answersView === 'cloud' ? '' : responseList(tally.latest, answersView === 'list'));
+  };
+  holder.showView();
+  return holder;
+}
+
+function pickAnswersView(v) {
+  answersView = v;
+  try { localStorage.setItem(ANSWERS_VIEW_KEY, v); } catch { /* just not remembered */ }
+  for (const holder of app.querySelectorAll('.written')) holder.showView();
 }
 
 // Whether a question has an answer to show: a non-empty `correct`, a slider's number, or any order question.
@@ -205,7 +240,7 @@ function typeTally(question, tally, { reveal = true, scale, responded = 0 } = {}
         h('tbody', {}, rows.map(([label, mean]) => h('tr', {}, h('td', {}, ...rich(label)), h('td', {}, mean === null ? '–' : mean.toFixed(1))))))),
       reveal ? orderAnswer(tally.labels) : '');
   }
-  return h('div', {}, wordCloud(tally.groups), h('h2', {}, 'Latest answers'), responseList(tally.latest));
+  return writtenAnswers(tally);
 }
 
 // ---- run: start a session, or continue one ----
@@ -276,7 +311,26 @@ function liveSession(sid) {
   };
 }
 
+// The live view is rebuilt on every `results` message. Keep the host's place in the written-answer list across it:
+// how far the list is scrolled, and focus on the list or on the view switch.
+function keepingPlace(render) {
+  const list = app.querySelector('.live-card .written .ans');  // only the live view's, not the tab it replaces
+  const top = list ? list.scrollTop : 0;
+  const focused = document.activeElement;
+  const onList = list !== null && focused === list;
+  const button = focused && focused.closest('.live-card .written .seg') ? focused.dataset.value : null;
+  render();
+  const newList = app.querySelector('.live-card .written .ans');
+  if (newList) newList.scrollTop = top;
+  const again = onList ? newList : button ? app.querySelector(`.live-card .written .seg [data-value="${button}"]`) : null;
+  if (again) again.focus({ preventScroll: true });
+}
+
 function renderLive(v) {
+  keepingPlace(() => drawLive(v));
+}
+
+function drawLive(v) {
   redraw = () => renderLive(v);
   const s = v.session, q = v.question;
   const names = Object.fromEntries(v.people.map(p => [p.email, nameWithEmail(p)]));
@@ -293,7 +347,7 @@ function renderLive(v) {
       blocked.map(a => `${nameOf(a.email)} tried to answer from ${a.also_seen_as.map(nameOf).join(' and ')}’s device`).join('; '), '.'));
   }
   const last = q.position === q.total;
-  const main = h('div', { class: 'card' },
+  const main = h('div', { class: 'card live-card' },
     h('div', { class: 'row split' }, h('div', { class: 'row' }, h('span', { class: 'pill live' }, 'Live'), tagPill(q.type)),
       h('span', { class: 'mute' }, `Question ${q.position} of ${q.total} · ${s.title} · ${groupLabel(s.group_name)}`)),
     h('div', { class: 'prompt host-prompt' }, ...rich(q.prompt)),

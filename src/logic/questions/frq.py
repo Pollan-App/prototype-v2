@@ -1,12 +1,10 @@
 """Free response: the participant writes text. It is never scored."""
 
 import random
-from collections import Counter
 
-from src.logic.questions.base import QuestionType, SubmissionError, is_text
+from src.logic.questions.base import QuestionType, SubmissionError, is_text, written_answers
 
 MAX_RESPONSE_LENGTH = 512
-LATEST_SHOWN = 50
 DEMO_ANSWERS = ("recursion", "pointers", "Big O notation", "debugging", "SQL joins", "not sure yet")
 
 
@@ -27,16 +25,7 @@ class Frq(QuestionType):
         return 0
 
     def count(self, data, responses):
-        spellings = {}  # normalized text -> how often each spelling of it was sent
-        for response in responses:
-            text = response["submission"]
-            spellings.setdefault(" ".join(text.lower().split()), Counter())[text] += 1
-        groups = [{"text": c.most_common(1)[0][0], "count": c.total()} for c in spellings.values()]
-        groups.sort(key=lambda g: -g["count"])
-        newest = sorted(responses, key=lambda r: r["timestamp"], reverse=True)[:LATEST_SHOWN]
-        latest = [{"email": r["email"], "first_name": r["first_name"], "last_name": r["last_name"],
-                   "text": r["submission"], "timestamp": r["timestamp"]} for r in newest]
-        return {"groups": groups, "latest": latest}
+        return written_answers(responses, lambda text: text)
 
     def readable(self, data, submission):
         return submission

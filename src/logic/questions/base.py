@@ -1,10 +1,14 @@
-"""What the question types share: the checks on a definition and on a submission.
+"""What the question types share: the checks on a definition and on a submission, and the written-answer
+list of a tally (spec: *Tallies*).
 
 A type's `data` is the question's definition without `type` and `prompt`, which every type has.
 """
 
+from collections import Counter
+
 from src.errors import BadRequest
 
+LATEST_SHOWN = 500  # the written-answer list's fixed cap (spec: *Tallies*)
 MIN_OPTIONS = 2
 MAX_OPTIONS = 10
 MAX_OPTION_LENGTH = 200  # an option's label in a definition; a response's limit belongs to its type
@@ -67,6 +71,28 @@ def check_options(value):
             raise DefinitionError(field, f"option {i + 1} repeats option {options.index(option) + 1}")
         options.append(option)
     return options
+
+
+def written_answers(responses, text_of, credit_of=None):
+    """The written-answer part of a tally (spec: *Tallies*): `groups`, the responses merged when equal after
+    trimming, lowercasing and collapsing spaces, each shown by its most common spelling; and `latest`, newest
+    first (reverse email order on a tie), at most LATEST_SHOWN. `text_of` gives a stored submission's one-line
+    text; `credit_of`, when given, gives the credit each `latest` entry carries."""
+    spellings = {}  # normalized text -> how often each spelling of it was sent
+    for response in responses:
+        text = text_of(response["submission"])
+        spellings.setdefault(" ".join(text.lower().split()), Counter())[text] += 1
+    groups = [{"text": c.most_common(1)[0][0], "count": c.total()} for c in spellings.values()]
+    groups.sort(key=lambda g: -g["count"])
+    newest = sorted(responses, key=lambda r: (r["timestamp"], r["email"]), reverse=True)[:LATEST_SHOWN]
+    latest = []
+    for r in newest:
+        entry = {"email": r["email"], "first_name": r["first_name"], "last_name": r["last_name"],
+                 "text": text_of(r["submission"]), "timestamp": r["timestamp"]}
+        if credit_of is not None:
+            entry["credit"] = credit_of(r["submission"])
+        latest.append(entry)
+    return {"groups": groups, "latest": latest}
 
 
 def is_index(x, options):

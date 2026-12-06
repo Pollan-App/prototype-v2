@@ -31,6 +31,8 @@ Both pages have an Auto / Light / Dark switch in the top bar. Each browser remem
 
 The host page has a **Presenter mode** button in the top bar for sharing your screen with participants (`P` toggles it, `Esc` leaves it). It shows no names, emails, roster, device warnings or attendance figures; bars show percentages, and the type is bigger. Each browser remembers it. It only changes what is drawn: the page still receives everything.
 
+Written answers (free response) show as a **Word cloud**, a **List** of the newest 500 with who wrote each, or **Both**, live and in the summary. Each browser remembers the choice. In presenter mode the list shows the answers without names.
+
 **Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.
 
 **Demo.** `seed` creates `p01@example.test` to `p30@example.test`, all with password `pollan-demo`. Start a session from the host page, then, in another terminal:

@@ -210,6 +210,9 @@ input.invalid, textarea.invalid { border-color: var(--bad); }
 .ans { display: grid; gap: 8px; max-height: 320px; overflow: auto; }
 .ans div { background: var(--bg); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .ans small { display: block; color: var(--mute); white-space: normal; }
+.ans.tall { max-height: 520px; }
+.answers-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
+.answers-head h2 { margin: 0; }
 .empty { padding: 40px 0; text-align: center; color: var(--mute); }
 .footer-row { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 8px; }
 
