@@ -118,10 +118,11 @@ function exportButtons(sid, scored) {
 
 // Few answer choices: horizontal bars. Many (a slider, a long list): a histogram with the axes flipped.
 // responded: how many answered. In presenter mode each bar shows its share of them, and a full bar means all of them.
-function chart(labels, counts, good, scale, responded) {
+// bars: always horizontal bars, at any number of labels (the histogram sizes its columns against the biggest count).
+function chart(labels, counts, good, scale, responded, bars = false) {
   const biggest = Math.max(1, ...counts);
   const pct = (n) => `${responded ? Math.round(n / responded * 100) : 0}%`;
-  if (labels.length > 6) {
+  if (labels.length > 6 && !bars) {
     const step = Math.ceil(labels.length / 12);  // thin out the labels so they stay readable
     const wide = presenting() && labels.length <= 20;  // room for a percentage above each column
     return h('div', { class: 'hist' }, labels.map((label, i) => h('div', { class: 'hist-col', title: `${label}: ${counts[i]}` + (presenting() ? ` (${pct(counts[i])})` : '') },
@@ -260,7 +261,8 @@ function typeTally(question, tally, { reveal = true, scale, responded = 0 } = {}
     // each answer's credit and the accepted spellings hint at the answer, so they wait for reveal.
     if (!reveal) return writtenAnswers(tally);
     const labels = tally.right.map((_, i) => tally.blanks > 1 ? `Blank ${i + 1} right` : 'Right');
-    return h('div', {}, chart(labels, tally.right, [], Math.max(1, responded), responded),
+    // up to 10 blanks, each a share of those who responded: horizontal bars, whatever the count
+    return h('div', {}, chart(labels, tally.right, [], Math.max(1, responded), responded, true),
       Array.isArray(question.correct) && question.correct.length ? acceptedAnswers(question.correct) : '',
       writtenAnswers(tally, true));
   }

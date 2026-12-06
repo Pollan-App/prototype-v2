@@ -165,18 +165,26 @@ function fillBlanks(q, mine, changed) {
     type: 'text', class: 'blank-box', maxlength: 128, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
     enterkeyhint: i < n - 1 ? 'next' : 'send', 'aria-label': n > 1 ? `Blank ${i + 1} of ${n}` : 'Blank',
     oninput: () => changed(filled()),
-    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); boxes[i + 1] ? boxes[i + 1].focus() : submit(); } },
+    onkeydown: (e) => {
+      // the Enter that confirms a word in an input method (Japanese, Chinese…) is not a request to move on
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      boxes[i + 1] ? boxes[i + 1].focus() : submit();
+    },
   }));
   if (Array.isArray(mine)) boxes.forEach((box, i) => { box.value = mine[i] ?? ''; });
   const filled = () => boxes.some(box => box.value.trim());
   changed(filled());
-  // The server counts blanks with the same pattern, so the prompt holds one per box. Should a box find no place
-  // in it (underscores on a ``` fence line, which rich() drops), it goes under the prompt rather than going missing.
-  let placed = 0;
-  const prompt = h('div', { class: 'prompt' }, ...rich(q.prompt, (i) => boxes[i] ? (placed++, boxes[i]) : '___'));
+  // rich() numbers the blanks as the server does, so box i always lands in blank i. A blank on a ``` fence line is
+  // never drawn: its box goes under the prompt, labelled with its number, rather than going missing.
+  const placed = new Set();
+  const prompt = h('div', { class: 'prompt' }, ...rich(q.prompt, (i) => boxes[i] ? (placed.add(i), boxes[i]) : '___'));
+  const unplaced = boxes.map((box, i) => [box, i]).filter(([, i]) => !placed.has(i));
+  if (unplaced.length) placed.forEach(i => { boxes[i].placeholder = String(i + 1); });  // so the numbers line up
   return {
     prompt,
-    node: placed < n ? h('div', { class: 'stack' }, boxes.slice(placed)) : '',
+    node: unplaced.length ? h('div', { class: 'stack' }, unplaced.map(([box, i]) =>
+      h('label', { class: 'stack' }, h('span', { class: 'mute small' }, `Blank ${i + 1}`), box))) : '',
     read: () => filled() ? { submission: boxes.map(box => box.value) } : { error: 'Fill in at least one blank first.' },
   };
 }

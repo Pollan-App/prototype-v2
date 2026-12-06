@@ -139,21 +139,26 @@ function renderTex(src) {
 
 // Split plain text into text nodes and rendered math. $…$ needs a non-space just inside each $ and no digit right after
 // the closing one, so "costs $5 and $6" stays text. \$ is a literal dollar sign.
+// next(), when given, supplies the node for each blank in turn, in plain text and inside math alike: a math span with
+// blanks in it is drawn as its pieces of math with the blanks between them, so `$2x + 3 = ___$` keeps both.
 const MATH_RE = /\$\$([^$]+?)\$\$|(?<!\\)\$(?=\S)((?:[^$\\]|\\.)*?[^\s$\\])\$(?!\d)/g;
-function withMath(text) {
-  if (!text.includes('$')) return [document.createTextNode(text)];
+function withMath(text, next = null) {
+  const plain = (s) => withBlanks(s, (piece) => [document.createTextNode(piece)], next);
+  if (!text.includes('$')) return plain(text);
   const out = [];
   let last = 0;
   for (const m of text.matchAll(MATH_RE)) {
-    if (m.index > last) out.push(document.createTextNode(text.slice(last, m.index)));
+    if (m.index > last) out.push(...plain(text.slice(last, m.index)));
     const display = m[1] !== undefined;
     let node;
-    try { node = Object.assign(document.createElement('span'), { className: display ? 'tex tex-display' : 'tex' }); node.append(...renderTex((m[1] ?? m[2]).trim())); node.title = m[0]; }
-    catch { node = document.createTextNode(m[0]); }
-    out.push(node);
+    try {
+      node = Object.assign(document.createElement('span'), { className: display ? 'tex tex-display' : 'tex', title: m[0] });
+      node.append(...withBlanks(m[1] ?? m[2], (piece) => piece.trim() ? renderTex(piece.trim()) : [], next));
+    } catch { node = null; }
+    out.push(...(node ? [node] : plain(m[0])));  // math that can't be drawn stays text, its blanks included
     last = m.index + m[0].length;
   }
-  if (last < text.length) out.push(document.createTextNode(text.slice(last)));
+  if (last < text.length) out.push(...plain(text.slice(last)));
   return out;
 }
 
@@ -162,34 +167,41 @@ function withMath(text) {
 const BLANKS = /_{3,}/g;
 const blankCount = (text) => (String(text).match(BLANKS) || []).length;
 
+// The text between blanks drawn by draw(piece), with next() at each blank; without next, just draw(text).
+function withBlanks(text, draw, next) {
+  if (!next) return draw(text);
+  const nodes = [];
+  let last = 0;
+  for (const m of text.matchAll(BLANKS)) {
+    if (m.index > last) nodes.push(...draw(text.slice(last, m.index)));
+    nodes.push(next());
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) nodes.push(...draw(text.slice(last)));
+  return nodes;
+}
+
 // A prompt or answer as nodes: ``` fenced blocks become code (never math), other lines keep their line breaks.
-// blank(i), when given, supplies the node that takes the place of blank i (0, 1, 2… through prose and code alike).
+// blank(i), when given, supplies the node that takes the place of blank i, numbered as the server numbers them
+// (0, 1, 2… through prose, math and code). A blank on a ``` fence line is counted but has no place on screen,
+// since fence lines aren't drawn; a caller can tell by the numbers it was never asked for.
 function rich(text, blank = null) {
   const out = [];
   let seen = 0;
-  const pieces = (line, math) => {
-    const plain = (s) => (math ? withMath(s) : [document.createTextNode(s)]);
-    if (!blank) return plain(line);
-    const nodes = [];
-    let last = 0;
-    for (const m of line.matchAll(BLANKS)) {
-      if (m.index > last) nodes.push(...plain(line.slice(last, m.index)));
-      nodes.push(blank(seen++));
-      last = m.index + m[0].length;
-    }
-    if (last < line.length) nodes.push(...plain(line.slice(last)));
-    return nodes;
-  };
-  const parts = String(text).split(/^[ \t]*(?:```|~~~)[^\n]*$/m);  // even parts: prose, odd parts: code
+  const next = blank && (() => blank(seen++));
+  const code = (s) => withBlanks(s, (piece) => [document.createTextNode(piece)], next);
+  // the fence lines are kept (odd parts), only to count their blanks: [prose, fence, code, fence, prose, …]
+  const parts = String(text).split(/^([ \t]*(?:```|~~~)[^\n]*)$/m);
   parts.forEach((part, i) => {
-    if (i % 2) {
-      out.push(h('pre', { class: 'code' }, ...pieces(part.replace(/^\n|\n$/g, ''), false)));
+    if (i % 2) { seen += blank ? blankCount(part) : 0; return; }
+    if (i % 4 === 2) {
+      out.push(h('pre', { class: 'code' }, ...code(part.replace(/^\n|\n$/g, ''))));
       return;
     }
     const lines = part.replace(/^\n+|\n+$/g, '').split('\n');
     if (lines.length === 1 && !lines[0]) return;
     const span = h('span', {});
-    lines.forEach((line, j) => { if (j) span.append(h('br')); span.append(...pieces(line, true)); });
+    lines.forEach((line, j) => { if (j) span.append(h('br')); span.append(...withMath(line, next)); });
     out.push(span);
   });
   return out;
