@@ -108,7 +108,8 @@ def are_indexes(value, options):
 class QuestionType:
     """One kind of question. A subclass provides:
 
-    validate_fields(data)             the normalized data, or DefinitionError
+    validate_fields(data)             the normalized data, or DefinitionError; `data` includes what
+                                      `from_prompt` derived
     validate_submission(data, value)  the form that is stored, or SubmissionError
     is_scored(data)                   whether the question has a correct answer
     grade(data, submission)           a scored question's credit for a stored submission, from 0 to 1
@@ -120,13 +121,24 @@ class QuestionType:
 
     fields = ()  # the keys a definition may have besides type and prompt
 
-    def validate(self, data):
-        """The checked definition, with defaults filled in. Unknown fields come first, so a typo is named."""
+    def validate(self, data, prompt):
+        """The checked definition, with defaults filled in. `prompt` is the question's checked prompt. What the
+        type needs from it is checked first, since the prompt comes before the type's fields (spec: *Invalid
+        definitions*); then unknown fields, so a typo is named; then the fields themselves."""
+        derived = self.from_prompt(prompt)
         for key in data:
             if key not in self.fields:
                 name = key if is_text(key) else ascii(key)
                 raise DefinitionError(name, f"unknown field {name}")
-        return self.validate_fields(data)
+        return self.validate_fields({**data, **derived})
+
+    def from_prompt(self, prompt):
+        """What the type derives from the prompt and keeps in `data`, or DefinitionError on `prompt`."""
+        return {}
+
+    def host_view(self, data):
+        """What the host writes and reads of `data`: everything but what `from_prompt` derived."""
+        return data
 
     def tally(self, data, responses):
         """What the host's live view and the summary show (spec: *Tallies*): the type's own counts and,

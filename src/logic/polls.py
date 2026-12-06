@@ -25,7 +25,7 @@ def _check_question(question):
         raise DefinitionError("type", f"type must be one of {', '.join(REGISTRY)}")
     prompt = check_text(question.get("prompt"), "prompt", "the prompt", MAX_PROMPT_LENGTH)
     fields = {key: value for key, value in question.items() if key not in ("type", "prompt")}
-    return kind, prompt, REGISTRY[kind].validate(fields)
+    return kind, prompt, REGISTRY[kind].validate(fields, prompt)
 
 
 def validate_poll(body):
@@ -77,7 +77,8 @@ def questions(conn, poll_id):
 
 def definition(question):
     """A question from `questions` as the host writes and reads it, its type's fields beside the shared ones."""
-    return {**{key: value for key, value in question.items() if key != "data"}, **question["data"]}
+    return {**{key: value for key, value in question.items() if key != "data"},
+            **REGISTRY[question["type"]].host_view(question["data"])}
 
 
 def list_polls(conn):

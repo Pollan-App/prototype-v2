@@ -156,6 +156,22 @@ function slider(q, mine) {
   };
 }
 
+// one box per blank, in the prompt's order; the answer is the list of texts. Some may stay empty, not all.
+function fillBlanks(q, mine, changed) {
+  const boxes = Array.from({ length: q.blanks }, (_, i) => h('input', {
+    type: 'text', maxlength: 128, autocomplete: 'off', 'aria-label': `Blank ${i + 1}`, style: 'font-size:16px',
+    oninput: () => changed(filled()),
+  }));
+  if (Array.isArray(mine)) boxes.forEach((box, i) => { box.value = mine[i] ?? ''; });
+  const filled = () => boxes.some(box => box.value.trim());
+  changed(filled());
+  return {
+    node: h('div', { class: 'stack' }, boxes.map((box, i) => q.blanks > 1
+      ? h('label', { class: 'stack' }, h('span', { class: 'mute small' }, `Blank ${i + 1}`), box) : box)),
+    read: () => filled() ? { submission: boxes.map(box => box.value) } : { error: 'Fill in at least one blank first.' },
+  };
+}
+
 // q.options is [{index, text}] in the session's shuffled order; the answer is the list of `index` values.
 // blocks you drag into order; the arrow buttons do the same thing from the keyboard or a screen reader.
 // The held block eases after the pointer and grows; the rest shrink back a little and glide out of its way.
@@ -286,7 +302,7 @@ function orderList(q, mine) {
   };
 }
 
-const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList };
+const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList, fib: fillBlanks };
 
 const orderLabel = (q, index) => q.options.find(o => o.index === index).text;
 
@@ -296,6 +312,7 @@ function answerText(q, mine) {
   if (q.type === 'slider') return String(mine);
   if (q.type === 'order') return mine.map(i => orderLabel(q, i)).join('  →  ');
   if (q.type === 'mcq') return q.options[mine];
+  if (q.type === 'fib') return mine.length === 1 ? mine[0] : mine.map(t => t || '–').join(' | ');  // the spec's one-line text
   return mine.map(i => q.options[i]).join(', ');
 }
 
