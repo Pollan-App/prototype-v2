@@ -444,7 +444,7 @@ The pages are a starting point, and these changes bring them in line with the sp
 6. Groups: a simple screen to create a group and assign participants (only the API exists to begin with).
 7. Add a "stop server" button in the host header.
 8. Live view: read the `results` fields as specified (`people` with `first_name` and `last_name` instead of `roster` with `name`, `responded`, `connected`, and `tally` instead of `labels`/`counts`/`good`/`answer_counts`/`responses`). Participant page: read `options` of an `order` question as `[{index, text}]`, and check `allowed` from `/sessions/current` before connecting.
-9. `fib` and partial credit: the participant page shows one text box per blank, in the prompt's place for it, and sends the list. The live view and the summary show a `fib`'s `right` as one bar per blank, `groups` and the `latest` list (with each entry's `credit` when scored), every scored question's `mean_credit` as a percentage, and scores and credits rounded to 2 decimals.
+9. `fib` and partial credit: the participant page shows one text box per blank, in the prompt's place for it, and sends the list. The live view and the summary show a `fib`'s `right` as one bar per blank, `groups` and the `latest` list (with each entry's `credit` when scored), every scored question's `mean_credit` as a percentage, and scores and credits rounded to 2 decimals. On the live view, what hints at the answer (`mean_credit`, a `fib`'s per-blank bars, each entry's `credit` and the accepted spellings) waits until the host presses *Show answer*, as the correct answer does, since the screen may be shared; the summary always shows them.
 
 ## Later, not now
 
