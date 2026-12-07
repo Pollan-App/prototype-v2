@@ -134,14 +134,15 @@ def _start(args):
     data_dir = _data_dir()
     config = _load_config()
     init_db(data_dir / "pollan.db")
+    # before Redis, so a second start is told plainly; and before the app's startup, which would otherwise
+    # rebuild or empty a running instance's Redis
+    if server_is_running(config):
+        return _fail(f"Pollan is already running on port {config.port}")
     if args.start_redis and not _port_is_free(config.redis_port):
         return _fail(f"redis_port {config.redis_port} is already in use; is Pollan already running? "
                      "To use the Redis running there, start without --start-redis")
     if not args.start_redis and not redis_answers(config.redis_port):
         return _fail(f"no Redis answers on redis_port {config.redis_port}; start one, or pass --start-redis")
-    # checked before the app's startup, which would otherwise rebuild or empty a running instance's Redis
-    if server_is_running(config):
-        return _fail(f"Pollan is already running on port {config.port}")
     if not _port_is_free(config.port, "0.0.0.0"):
         return _fail(f"port {config.port} is already in use")
 

@@ -29,13 +29,15 @@ def start_pollan(data_dir, port, *flags):
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     # read in a thread, so a `start` that hangs without printing can't block the test past its deadline
     lines = queue.Queue()
-    threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
+    threading.Thread(target=lambda: [*map(lines.put, proc.stdout), lines.put(None)], daemon=True).start()
     deadline = time.monotonic() + 20
     printed = ""
     while (left := deadline - time.monotonic()) > 0:
         try:
             line = lines.get(timeout=left)
         except queue.Empty:
+            break
+        if line is None:  # start exited
             break
         printed += line
         if f":{port}" in line:

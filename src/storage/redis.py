@@ -40,8 +40,8 @@ def start_redis(data_dir, port):
 
 
 def redis_answers(port):
-    """Whether a Redis on this machine answers PING on `port`. One still loading its data (after a reboot, say)
-    is waited for, up to START_TIMEOUT_SECONDS, as `start_redis` waits for its own."""
+    """Whether a Redis on this machine answers PING on `port`. One that is listening but still loading its data is
+    waited for, up to START_TIMEOUT_SECONDS, as `start_redis` waits for its own; one that isn't listening is not."""
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     with redis.Redis(host="127.0.0.1", port=port, socket_timeout=1, socket_connect_timeout=1, retry=None) as client:
         while True:
