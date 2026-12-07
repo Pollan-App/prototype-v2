@@ -6,7 +6,7 @@ A LAN polling system for a Raspberry Pi behind a travel router with no internet.
 
 ## Running Pollan
 
-You need Python 3.11+ and Redis. `start` uses the Redis already running on `127.0.0.1:6391` (`redis_port`), for example one run as a system service with append-only mode on. Or, with `redis-server` on your `PATH`, `start --start-redis` runs Redis itself and stops it when Pollan stops.
+You need Python 3.11+ and Redis. `start` uses the Redis already running on `127.0.0.1:6391` (`redis_port`), for example one run as a system service with append-only mode on. Or, with `redis-server` on your `PATH`, `start --start-redis` runs Redis itself and stops it when Pollan stops. One Redis serves one data folder: give each Pollan setup its own `redis_port`. `start` refuses when Pollan is already running on `port`.
 
 ```sh
 python3 -m venv .venv

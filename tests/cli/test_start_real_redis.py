@@ -3,9 +3,11 @@
 Opt in with `pytest -m redis`; it needs `redis-server` on the PATH (spec: *Tests*, *Command line*, ADR 0002)."""
 
 import os
+import queue
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -25,10 +27,16 @@ def start_pollan(data_dir, port, *flags):
     env = dict(os.environ, POLLAN_DATA_DIR=str(data_dir))
     proc = subprocess.Popen([sys.executable, "-m", "src", "start", *flags], cwd=ROOT, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # read in a thread, so a `start` that hangs without printing can't block the test past its deadline
+    lines = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
     deadline = time.monotonic() + 20
     printed = ""
-    while time.monotonic() < deadline:
-        line = proc.stdout.readline()
+    while (left := deadline - time.monotonic()) > 0:
+        try:
+            line = lines.get(timeout=left)
+        except queue.Empty:
+            break
         printed += line
         if f":{port}" in line:
             break

@@ -139,6 +139,11 @@ def _start(args):
                      "To use the Redis running there, start without --start-redis")
     if not args.start_redis and not redis_answers(config.redis_port):
         return _fail(f"no Redis answers on redis_port {config.redis_port}; start one, or pass --start-redis")
+    # checked before the app's startup, which would otherwise rebuild or empty a running instance's Redis
+    if server_is_running(config):
+        return _fail(f"Pollan is already running on port {config.port}")
+    if not _port_is_free(config.port, "0.0.0.0"):
+        return _fail(f"port {config.port} is already in use")
 
     # a Redis that Pollan did not start is left running when Pollan stops
     redis_process = start_redis(data_dir, config.redis_port) if args.start_redis else None
@@ -150,11 +155,15 @@ def _start(args):
     return 0 if served else _fail("the server could not start")
 
 
-def _port_is_free(port):
+def _port_is_free(port, address="127.0.0.1"):
     with socket.socket() as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as Redis does: only a listener counts
+        if os.name == "nt":
+            # Windows's SO_REUSEADDR would let the probe share a port in use; this makes the bind fail instead
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as Redis does: only a listener counts
         try:
-            probe.bind(("127.0.0.1", port))
+            probe.bind((address, port))
         except OSError:
             return False
     return True
