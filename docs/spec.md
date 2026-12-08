@@ -11,7 +11,7 @@ Pollan runs on a Raspberry Pi behind a travel router with no internet. Participa
 ## Deployment assumptions
 
 - **One host.** A deployment has a single host account, who runs the whole system. Nothing is designed for several hosts sharing polls, groups or sessions.
-- **No reverse proxy.** The app is reached directly. Two endpoints trust the loopback address (see *API*), so a proxy in front of the app would make every request look local.
+- **Behind a reverse proxy.** nginx on the same machine forwards to the app, and it must set `X-Forwarded-For $remote_addr` on every location. The app trusts only 127.0.0.1 to forward: from it, the client address is the one in `X-Forwarded-For`; from anyone else the header is ignored. Two endpoints trust the loopback address (see *API: Loopback*), and loopback means the client address after that step. A proxy that does not send the header makes every request look local.
 - **A closed room.** There is no login rate limiting or lockout. Argon2's cost is the only brake on password guessing.
 
 ## Rules
@@ -163,6 +163,7 @@ Prompts are plain text. LaTeX and code are rendered by the frontend.
 
 | Key | Default | Valid |
 |---|---|---|
+| `host` | `0.0.0.0` | an IP address to bind. A deployment behind nginx sets `127.0.0.1`, so the app cannot be reached around the proxy, and sets `public_url` too |
 | `port` | 8000 | 1 to 65535 |
 | `redis_port` | 6391 | 1 to 65535, not equal to `port` |
 | `public_url` | empty | empty, or an `http://` or `https://` URL (see `/info`) |
@@ -262,7 +263,7 @@ Authenticated calls send `Authorization: Bearer <token>`. Request and response b
 - `roster_size` is `null` for a session with no group. `present` follows the attendance rule.
 
 
-**Loopback.** Exactly two endpoints accept a request from the loopback address without a token: `POST /sessions/current/end` and `POST /server/stop`. They are what the CLI's `end-session` and `end-server` call (ADR 0002). Every other endpoint needs a token, from anywhere, except `GET /info`, `POST /auth/register` and `POST /auth/login`.
+**Loopback.** The loopback address is checked against the client address: the connecting address, or, when that is 127.0.0.1, the address in `X-Forwarded-For` if one is sent (see *Deployment assumptions*). A request whose client address is loopback is local; a forwarded LAN client is not, and a forged `X-Forwarded-For` from any other address is ignored. Exactly two endpoints accept a request from the loopback address without a token: `POST /sessions/current/end` and `POST /server/stop`. They are what the CLI's `end-session` and `end-server` call (ADR 0002). Every other endpoint needs a token, from anywhere, except `GET /info`, `POST /auth/register` and `POST /auth/login`.
 
 **Results** (host only). The Excel workbook is dropped for now.
 

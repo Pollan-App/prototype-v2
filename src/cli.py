@@ -193,8 +193,8 @@ def _serve(config, data_dir):
         host="127.0.0.1", port=config.redis_port, max_connections=REDIS_CONNECTIONS, timeout=REDIS_WAIT_SECONDS))
     app = create_app(config, data_dir, client)
     server = _Server(uvicorn.Config(
-        app, host="0.0.0.0", port=config.port, log_level="warning",
-        proxy_headers=False,  # there is no proxy, and a forwarded address must never count as loopback
+        app, host=config.host, port=config.port, log_level="warning",
+        proxy_headers=False,  # create_app handles X-Forwarded-For itself, trusting only 127.0.0.1
         timeout_graceful_shutdown=SHUTDOWN_TIMEOUT_SECONDS), config, client)
     app.state.request_stop = lambda: setattr(server, "should_exit", True)
 
