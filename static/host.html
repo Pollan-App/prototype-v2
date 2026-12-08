@@ -5,12 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Pollan · Host</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
 </head>
 <body>
   <div class="top">
     <div class="logo"><span class="dot"></span>Pollan <span class="mute">Host</span></div>
     <div class="top-right">
       <span class="net" id="net"></span>
+      <button class="btn small" id="presenter" aria-pressed="false" title="Hide every name and attendance figure while sharing this screen (P)" hidden>Presenter mode</button>
       <button class="btn small danger" id="stop-server" hidden>Stop server</button>
       <button class="btn small" id="logout" hidden>Sign out</button>
     </div>
@@ -33,6 +35,7 @@
     <div id="app"></div>
   </main>
   <script src="/static/common.js"></script>
+  <script src="/static/builder.js"></script>
   <script src="/static/host.js"></script>
 </body>
 </html>

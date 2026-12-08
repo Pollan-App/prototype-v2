@@ -6,7 +6,7 @@ A LAN polling system for a Raspberry Pi behind a travel router with no internet.
 
 ## Running Pollan
 
-You need Python 3.11+ and Redis. `start` uses the Redis already running on `127.0.0.1:6391` (`redis_port`), for example one run as a system service with append-only mode on. Or, with `redis-server` on your `PATH`, `start --start-redis` runs Redis itself and stops it when Pollan stops.
+You need Python 3.11+ and Redis. `start` uses the Redis already running on `127.0.0.1:6391` (`redis_port`), for example one run as a system service with append-only mode on. Or, with `redis-server` on your `PATH`, `start --start-redis` runs Redis itself and stops it when Pollan stops. One Redis serves one data folder: give each Pollan setup its own `redis_port`. `start` refuses when Pollan is already running on `port`.
 
 ```sh
 python3 -m venv .venv
@@ -26,6 +26,16 @@ Run `create-host` before `seed`: the sample poll is only created once a host exi
 | Participant page | (`start` prints the LAN address) |
 | Host page | `http://127.0.0.1:8000/host` |
 | Redis | `127.0.0.1:6391`; with `--start-redis`, data in `data/redis/` |
+
+Both pages have an Auto / Light / Dark switch in the top bar. Each browser remembers its own choice, and Auto follows the device's setting.
+
+The host page has a **Presenter mode** button in the top bar for sharing your screen with participants (`P` toggles it, `Esc` leaves it). It shows no names, emails, roster, device warnings or attendance figures; bars show percentages, and the type is bigger. Each browser remembers it. It only changes what is drawn: the page still receives everything.
+
+Written answers (free response and fill in the blank) show as a **Word cloud**, a **List** of the newest 500 with who wrote each, or **Both**, live and in the summary. Each browser remembers the choice. In presenter mode the list shows the answers without names.
+
+The **Polls** tab makes polls with a **Builder**, a form for every question type, or as **JSON**. The builder keeps its draft in the browser until you start a new poll. If the server refuses the poll, the builder shows why beside the box at fault. A poll that has been run can't change: **Edit a copy in the builder** copies it and edits the copy.
+
+In a fill-in-the-blank question, participants type into a box where each blank sits in the prompt. For a scored one the host sees, after **Show answer** (and always in the summary), one bar per blank with the share who got it right, the accepted spellings (live only), and each answer's credit in the list.
 
 **Configuration.** `start` runs on the defaults until you `cp data/config.example.toml data/config.toml` and edit it; the template lists every key. The data folder (`pollan.db`, `redis/`, `config.toml`) is `data/`, or `POLLAN_DATA_DIR` when set.
 

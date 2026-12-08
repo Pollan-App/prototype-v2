@@ -101,8 +101,8 @@ def _attendance(conn, session):
             for email, person in people.items()]
 
 
-def _grade(question, response):
-    """Whether the response is correct, or None if its question is not scored."""
+def _credit(question, response):
+    """The response's credit, from 0 to 1, or None if its question is not scored."""
     if not REGISTRY[question["type"]].is_scored(question["data"]):
         return None
     return REGISTRY[question["type"]].grade(question["data"], response["submission"])
@@ -113,8 +113,10 @@ def _scores(conn, session, questions, responses):
     scored = {q["question_id"]: q for q in questions if REGISTRY[q["type"]].is_scored(q["data"])}
     if not scored:
         return None
-    score = Counter(r["email"] for r in responses
-                    if r["question_id"] in scored and _grade(scored[r["question_id"]], r))
+    score = Counter()  # unrounded sums of credits
+    for r in responses:
+        if r["question_id"] in scored:
+            score[r["email"]] += _credit(scored[r["question_id"]], r)
     listed = _roster(conn, session["session_id"]) | {r["email"] for r in responses}
     return {"scored_total": len(scored),
             "participants": [{**person, "score": score[email]}
@@ -201,15 +203,15 @@ def results_csv(conn, session_id):
             if email not in answers:
                 continue
             response = answers[email]
-            correct = _grade(question, response)
+            credit = _credit(question, response)
             rows.append([
                 session_id, question["position"], question["type"], question["prompt"],
                 *(person[key] for key in _PERSON),
                 REGISTRY[question["type"]].readable(question["data"], response["submission"]),
-                "" if correct is None else "yes" if correct else "no",
+                "" if credit is None else f"{credit:.2f}",
                 response["timestamp"]])
     return _file(session, "results", [
-        "session_id", "position", "type", "prompt", *_PERSON, "response", "correct", "timestamp"], rows)
+        "session_id", "position", "type", "prompt", *_PERSON, "response", "credit", "timestamp"], rows)
 
 
 def attendance_csv(conn, session_id):
@@ -230,5 +232,6 @@ def scores_csv(conn, session_id):
     if scores is None:
         raise Conflict("this poll has no scored questions")
     header = [*_PERSON, "score"]
-    rows = [[*(p[key] for key in header), scores["scored_total"]] for p in scores["participants"]]
+    rows = [[*(p[key] for key in _PERSON), f"{p['score']:.2f}", scores["scored_total"]]
+            for p in scores["participants"]]
     return _file(session, "scores", [*header, "scored_total"], rows)

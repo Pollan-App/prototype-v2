@@ -3,6 +3,7 @@
 import json
 import socket
 import sqlite3
+import threading
 
 import httpx2 as httpx
 from websockets.sync.client import connect as ws_connect
@@ -81,6 +82,100 @@ def test_start_refuses_when_something_else_holds_the_redis_port(data_dir, run_cl
         code, _, err = run_cli("start")
     assert code == 1
     assert str(port) in err or "redis_port" in err
+
+
+class PingOnlyRedis:
+    """A stand-in Redis on a free port that answers the client's handshake, and PING with `loading` replies of
+    `-LOADING` before `+PONG`, as a real Redis does while it reads its data. It records every command it gets,
+    so a test can see that `start` sent nothing but PING."""
+
+    HANDSHAKE = {"HELLO": b"%1\r\n+proto\r\n:3\r\n", "CLIENT": b"+OK\r\n"}
+
+    def __init__(self, loading=0):
+        self.loading = loading
+        self.commands = []
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen()
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:  # closed
+                return
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _serve(self, conn):
+        with conn, conn.makefile("rb") as f:
+            while line := f.readline():
+                args = []
+                for _ in range(int(line[1:])):
+                    size = int(f.readline()[1:])
+                    args.append(f.read(size + 2)[:-2].decode())
+                name = args[0].upper()
+                self.commands.append(name)
+                if name in self.HANDSHAKE:
+                    conn.sendall(self.HANDSHAKE[name])
+                elif name == "PING" and self.loading:
+                    self.loading -= 1
+                    conn.sendall(b"-LOADING Redis is loading the dataset in memory\r\n")
+                elif name == "PING":
+                    conn.sendall(b"+PONG\r\n")
+                else:
+                    conn.sendall(b"-ERR this test Redis only answers PING\r\n")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.listener.close()
+
+
+def test_start_refuses_while_pollan_runs_and_leaves_its_redis_alone(live_server, run_cli):
+    with PingOnlyRedis() as fake:
+        server = live_server(redis_port=fake.port)
+        code, _, err = run_cli("start")
+    assert code == 1
+    assert "already running" in err
+    assert set(fake.commands) <= {"HELLO", "CLIENT", "PING"}  # nothing read, deleted or written
+    assert httpx.get(f"{server.url}/info").status_code == 200
+
+
+def test_start_redis_refuses_while_pollan_runs(live_server, run_cli):
+    server = live_server()
+    code, _, err = run_cli("start", "--start-redis")
+    assert code == 1
+    assert "already running" in err
+    assert httpx.get(f"{server.url}/info").status_code == 200
+
+
+def test_start_refuses_when_something_else_holds_its_port(data_dir, run_cli):
+    with PingOnlyRedis() as fake, socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        write_config(data_dir / "config.toml", port=port, redis_port=fake.port)
+        code, _, err = run_cli("start")
+    assert code == 1
+    assert str(port) in err
+    assert "already running" not in err
+
+
+def test_start_waits_for_a_redis_that_is_still_loading(data_dir, run_cli):
+    # the port is taken, so start stops at its last check, after Redis has passed
+    with PingOnlyRedis(loading=3) as fake, socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        write_config(data_dir / "config.toml", port=port, redis_port=fake.port)
+        code, _, err = run_cli("start")
+    assert code == 1
+    assert "--start-redis" not in err  # Redis was found
+    assert str(port) in err
+    assert fake.commands.count("PING") == 4
 
 
 # ---- talking to a server that is not there ----

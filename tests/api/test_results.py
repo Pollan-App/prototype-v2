@@ -3,6 +3,8 @@
 
 import csv
 import io
+import json
+import sqlite3
 
 import pytest
 
@@ -112,10 +114,15 @@ def test_summary_questions_part(client, host_headers, ended):
         (4, "slider", True, 1), (5, "order", True, 2), (6, "mcq", True, 1)]
     assert [q["question_id"] for q in qs] == [q["question_id"] for q in poll["questions"]]
     assert qs[0]["prompt"] == "2+2?"
+    # every scored question's tally has mean_credit, the unrounded average credit of its responses
+    mean_credits = [q["tally"].pop("mean_credit", "none") for q in qs]
+    assert mean_credits == [pytest.approx(2 / 3), pytest.approx(0.75), "none", pytest.approx(1),
+                            pytest.approx(2 / 3), "none"]  # msq: 1 and 0.5; order: 1 and 1/3
     assert qs[0]["tally"] == {"labels": ["3", "4"], "counts": [1, 2], "correct": [1]}
     assert qs[1]["tally"] == {"labels": ["2", "3", "4"], "counts": [2, 0, 1], "correct": [0, 2]}
     assert qs[3]["tally"] == {"values": [[21, 1]], "correct": 21}
     assert qs[4]["tally"] == {"labels": ["O(1)", "O(log n)", "O(n)"], "mean_position": [2, 2, 2]}
+    assert qs[5]["tally"] == {"labels": ["Yes", "No"], "counts": [1, 0], "correct": []}
     assert sorted(g["text"] for g in qs[2]["tally"]["groups"]) == ["=SUM(A1)", "Hi"]
 
 
@@ -157,7 +164,7 @@ def test_attendance_divides_by_every_question_even_when_ended_early(make_client,
     assert s["attendance"]["present"] == []  # Abe answered 2 of 6, under half
     assert [q["opened"] for q in s["questions"]] == [True, True, False, False, False, False]
     assert s["questions"][2]["responded"] == 0
-    assert s["questions"][3]["tally"] == {"values": [], "correct": 21}
+    assert s["questions"][3]["tally"] == {"values": [], "correct": 21, "mean_credit": None}
 
 
 def test_a_session_with_no_group_has_no_absentees(client, host_headers, make_participant):
@@ -170,25 +177,27 @@ def test_a_session_with_no_group_has_no_absentees(client, host_headers, make_par
 
 
 def test_scores(client, host_headers, ended):
+    """A score is the sum of credits, unrounded. Ben: mcq 0, msq 0.5 (one of two correct options), order 1/3
+    (only the middle item in place)."""
     session_id, _ = ended
     scores = summary(client, host_headers, session_id)["scores"]
     assert scores["scored_total"] == 4  # mcq, msq, slider and order; not the frq or the mcq without correct
     assert scores["participants"] == [
-        {"email": "abe@example.test", "first_name": "Abe", "last_name": "Adams", "score": 4},
-        {"email": "ben@example.test", "first_name": "Ben", "last_name": "Brown", "score": 0},
-        {"email": "cy@example.test", "first_name": "Cy", "last_name": "Cole", "score": 1},
-        {"email": "dee@example.test", "first_name": "Dee", "last_name": "Diaz", "score": 0}]
+        {"email": "abe@example.test", "first_name": "Abe", "last_name": "Adams", "score": pytest.approx(4)},
+        {"email": "ben@example.test", "first_name": "Ben", "last_name": "Brown", "score": pytest.approx(5 / 6)},
+        {"email": "cy@example.test", "first_name": "Cy", "last_name": "Cole", "score": pytest.approx(1)},
+        {"email": "dee@example.test", "first_name": "Dee", "last_name": "Diaz", "score": pytest.approx(0)}]
 
 
 def test_scores_do_not_affect_attendance(make_client, host, make_participant):
-    """Ben scores 0 and is present; under `fraction`, Cy scores 1 and is absent."""
+    """Under `fraction`, Ben scores 5/6 and is present, and Cy scores more, 1, and is absent."""
     c = make_client(participation__mode="fraction", participation__min_fraction=0.5)
     h = headers_for(c)
     session_id, _ = run(c, h, make_participant)
     s = summary(c, h, session_id)
     scores = {p["email"]: p["score"] for p in s["scores"]["participants"]}
     present = {p["email"] for p in s["attendance"]["present"]}
-    assert scores["ben@example.test"] == 0 and "ben@example.test" in present
+    assert scores["ben@example.test"] == pytest.approx(5 / 6) and "ben@example.test" in present
     assert scores["cy@example.test"] == 1 and "cy@example.test" not in present
 
 
@@ -241,16 +250,16 @@ def test_results_csv(client, host_headers, ended):
     assert f"pollan-{session_id}-{SLUG}-results.csv" in r.headers["content-disposition"]
     rows = read_csv(r)
     assert list(rows[0]) == ["session_id", "position", "type", "prompt", "email", "first_name", "last_name",
-                             "response", "correct", "timestamp"]
-    got = [(row["position"], row["email"], row["response"], row["correct"]) for row in rows]
+                             "response", "credit", "timestamp"]
+    got = [(row["position"], row["email"], row["response"], row["credit"]) for row in rows]
     assert got == [
-        ("1", "abe@example.test", "4", "yes"), ("1", "ben@example.test", "3", "no"),
-        ("1", "cy@example.test", "4", "yes"),
-        ("2", "abe@example.test", "2; 4", "yes"), ("2", "ben@example.test", "2", "no"),
+        ("1", "abe@example.test", "4", "1.00"), ("1", "ben@example.test", "3", "0.00"),
+        ("1", "cy@example.test", "4", "1.00"),
+        ("2", "abe@example.test", "2; 4", "1.00"), ("2", "ben@example.test", "2", "0.50"),
         ("3", "abe@example.test", "Hi", ""), ("3", "ben@example.test", "'=SUM(A1)", ""),
-        ("4", "abe@example.test", "21", "yes"),
-        ("5", "abe@example.test", "O(1) > O(log n) > O(n)", "yes"),
-        ("5", "ben@example.test", "O(n) > O(log n) > O(1)", "no"),
+        ("4", "abe@example.test", "21", "1.00"),
+        ("5", "abe@example.test", "O(1) > O(log n) > O(n)", "1.00"),
+        ("5", "ben@example.test", "O(n) > O(log n) > O(1)", "0.33"),
         ("6", "abe@example.test", "Yes", ""),
     ]
     assert all(row["session_id"] == str(session_id) for row in rows)
@@ -278,8 +287,8 @@ def test_scores_csv(client, host_headers, ended):
     rows = read_csv(r)
     assert list(rows[0]) == ["email", "first_name", "last_name", "score", "scored_total"]
     assert [(row["email"], row["score"], row["scored_total"]) for row in rows] == [
-        ("abe@example.test", "4", "4"), ("ben@example.test", "0", "4"),
-        ("cy@example.test", "1", "4"), ("dee@example.test", "0", "4")]
+        ("abe@example.test", "4.00", "4"), ("ben@example.test", "0.83", "4"),
+        ("cy@example.test", "1.00", "4"), ("dee@example.test", "0.00", "4")]
 
 
 def test_scores_csv_without_scored_questions_is_409(client, host_headers):
@@ -314,3 +323,123 @@ def test_formula_injection_is_guarded_but_numbers_are_kept(client, host_headers,
     assert rows[0]["prompt"] == "'-Temperature?"
     assert rows[0]["first_name"] == "'@Pat" and rows[0]["last_name"] == "'+Plus"
     assert rows[1]["response"] == "'-1+2"  # not a number, so guarded
+
+
+# ---- partial credit (spec: rule 8, *Question types*) ----
+
+def answer_one(c, headers, qid, submission, fp):
+    with join(c, headers, fp) as ws:
+        receive(ws, "question")
+        assert answer(ws, qid, submission, fp)["type"] == "answer_ack"
+
+
+def test_the_credit_examples(client, host_headers, make_participant):
+    """The examples under *Question types*: msq with correct A and C among A to E, order 1 2 3 4."""
+    who = [make_participant(f"p{i}@example.test", "P", last) for i, last in enumerate("ABCDE")]
+    _, poll = start_session(client, host_headers, [
+        {"type": "msq", "prompt": "Pick", "options": list("ABCDE"), "correct": [0, 2]},
+        {"type": "order", "prompt": "Rank", "options": ["1", "2", "3", "4"]}])
+    for headers, ticked, i in zip(who, [[0, 2], [0], [0, 2, 3], [0, 1], [0, 1, 2, 3, 4]], range(5)):
+        answer_one(client, headers, poll["questions"][0]["question_id"], ticked, f"d{i}")
+    client.post("/sessions/current/next", headers=host_headers)
+    for headers, order, i in zip(who, [[0, 1, 3, 2], [1, 2, 3, 0]], range(2)):
+        answer_one(client, headers, poll["questions"][1]["question_id"], order, f"d{i}")
+    session_id = client.post("/sessions/current/end", headers=host_headers).json()["session_id"]
+    rows = read_csv(client.get(f"/sessions/{session_id}/export/results.csv", headers=host_headers))
+    assert [(row["position"], row["credit"]) for row in rows] == [
+        ("1", "1.00"), ("1", "0.50"), ("1", "0.50"), ("1", "0.00"), ("1", "0.00"),
+        ("2", "0.50"), ("2", "0.00")]
+
+
+def test_scores_add_unrounded_credits(client, host_headers, make_participant):
+    """Three credits of 1/3 make 1.00, not 0.99: rounding happens only when shown."""
+    pat = make_participant("pat@example.test")
+    order = {"type": "order", "prompt": "Rank", "options": ["A", "B", "C"]}
+    _, poll = start_session(client, host_headers, [order, dict(order, prompt="Again"), dict(order, prompt="More")])
+    for position in range(3):
+        if position:
+            client.post("/sessions/current/next", headers=host_headers)
+        answer_one(client, pat, poll["questions"][position]["question_id"], [0, 2, 1], "d")  # only A in place
+    session_id = client.post("/sessions/current/end", headers=host_headers).json()["session_id"]
+    assert summary(client, host_headers, session_id)["scores"]["participants"][0]["score"] == pytest.approx(1)
+    rows = read_csv(client.get(f"/sessions/{session_id}/export/results.csv", headers=host_headers))
+    assert [row["credit"] for row in rows] == ["0.33", "0.33", "0.33"]
+    rows = read_csv(client.get(f"/sessions/{session_id}/export/scores.csv", headers=host_headers))
+    assert [(row["score"], row["scored_total"]) for row in rows] == [("1.00", "3")]
+
+
+# ---- fill in the blank in the results (spec: *Results*, *CSV files*, *One-line text*) ----
+
+FIB_POLL = [
+    {"type": "fib", "prompt": "A ___ is LIFO; a ___ is FIFO.", "correct": [["Stack"], ["queue", "line"]]},
+    {"type": "fib", "prompt": "The capital of France is ___."},  # not scored
+]
+
+
+@pytest.fixture
+def fib_ended(client, host_headers, make_participant):
+    abe = make_participant("abe@example.test", "Abe", "Adams")
+    ben = make_participant("ben@example.test", "Ben", "Brown")
+    _, poll = start_session(client, host_headers, FIB_POLL, title="Blanks")
+    q1, q2 = (q["question_id"] for q in poll["questions"])
+    answer_one(client, abe, q1, ["  stack ", "LINE"], "d-abe")
+    answer_one(client, ben, q1, ["stack", ""], "d-ben")
+    client.post("/sessions/current/next", headers=host_headers)
+    answer_one(client, abe, q2, ["Paris"], "d-abe")
+    answer_one(client, ben, q2, [" paris "], "d-ben")
+    return client.post("/sessions/current/end", headers=host_headers).json()["session_id"]
+
+
+def test_the_summary_shows_fib_tallies(client, host_headers, fib_ended):
+    scored, unscored = (q["tally"] for q in summary(client, host_headers, fib_ended)["questions"])
+    assert scored["blanks"] == 2 and scored["right"] == [2, 1]
+    assert scored["mean_credit"] == pytest.approx(0.75)
+    assert sorted((g["text"], g["count"]) for g in scored["groups"]) == [("stack | LINE", 1), ("stack | –", 1)]
+    assert [(x["email"], x["text"], x["credit"]) for x in scored["latest"]] == [
+        ("ben@example.test", "stack | –", 0.5), ("abe@example.test", "stack | LINE", 1)]
+    assert set(unscored) == {"blanks", "groups", "latest"}
+    assert [g["count"] for g in unscored["groups"]] == [2]
+    assert [x["text"] for x in unscored["latest"]] == ["paris", "Paris"]
+    assert all("credit" not in x for x in unscored["latest"])
+
+
+def test_scores_include_fib_credit(client, host_headers, fib_ended):
+    scores = summary(client, host_headers, fib_ended)["scores"]
+    assert scores["scored_total"] == 1  # the unscored fib does not count
+    assert [(p["email"], p["score"]) for p in scores["participants"]] == [
+        ("abe@example.test", pytest.approx(1)), ("ben@example.test", pytest.approx(0.5))]
+    rows = read_csv(client.get(f"/sessions/{fib_ended}/export/scores.csv", headers=host_headers))
+    assert [(row["email"], row["score"]) for row in rows] == [("abe@example.test", "1.00"),
+                                                              ("ben@example.test", "0.50")]
+
+
+def test_results_csv_has_the_fib_one_line_text_and_credit(client, host_headers, fib_ended):
+    rows = read_csv(client.get(f"/sessions/{fib_ended}/export/results.csv", headers=host_headers))
+    assert [(row["position"], row["type"], row["email"], row["response"], row["credit"]) for row in rows] == [
+        ("1", "fib", "abe@example.test", "stack | LINE", "1.00"),
+        ("1", "fib", "ben@example.test", "stack | –", "0.50"),
+        ("2", "fib", "abe@example.test", "Paris", ""),
+        ("2", "fib", "ben@example.test", "paris", "")]
+
+
+# ---- the written-answer list after the session (spec: *Tallies*, *Results*) ----
+
+def test_the_summary_keeps_the_newest_500_written_answers(client, host_headers, data_dir):
+    """The responses are added straight to SQLite after the session ends, since signing up 501 people through
+    argon2 would take minutes. The summary is computed on demand from what is stored."""
+    session, poll = start_session(client, host_headers, [{"type": "frq", "prompt": "Thoughts?"}])
+    client.post("/sessions/current/end", headers=host_headers)
+    people = [(f"w{i:03d}@example.test", f"answer {i}", f"2026-12-02T10:{i // 60:02d}:{i % 60:02d}.000Z")
+              for i in range(501)]
+    db = sqlite3.connect(data_dir / "pollan.db")
+    db.executemany("INSERT INTO accounts VALUES (?, 'not-a-hash', 'W', ?, 'participant')",
+                   [(email, email[:4]) for email, _, _ in people])
+    db.executemany("INSERT INTO responses VALUES (?, ?, ?, ?, ?, ?)",
+                   [(session["session_id"], poll["questions"][0]["question_id"], email, json.dumps(text), ts,
+                     f"d-{email}") for email, text, ts in people])
+    db.commit()
+    db.close()
+    tally = summary(client, host_headers, session["session_id"])["questions"][0]["tally"]
+    assert len(tally["latest"]) == 500
+    assert tally["latest"][0]["text"] == "answer 500" and tally["latest"][-1]["text"] == "answer 1"
+    assert len(tally["groups"]) == 501

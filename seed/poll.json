@@ -8,6 +8,8 @@
     {"type": "frq", "prompt": "In a word or two, what did you find hardest this week?"},
     {"type": "slider", "prompt": "How many bits are in two bytes?", "min": 0, "max": 32, "correct": 16},
     {"type": "order", "prompt": "Order these from fastest to slowest growth in running time, slowest growth first.",
-     "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)", "O(n^2)"]}
+     "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)", "O(n^2)"]},
+    {"type": "fib", "prompt": "A ___ removes items last in, first out; a ___ removes them first in, first out.",
+     "correct": [["stack"], ["queue"]]}
   ]
 }

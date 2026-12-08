@@ -210,6 +210,23 @@ input.invalid, textarea.invalid { border-color: var(--bad); }
 .ans { display: grid; gap: 8px; max-height: 320px; overflow: auto; }
 .ans div { background: var(--bg); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .ans small { display: block; color: var(--mute); white-space: normal; }
+.ans.tall { max-height: 520px; }
+.ans .credit { font-weight: 700; color: var(--ink); }
+
+/* fill in the blank: a box in the participant's prompt where each blank is, and a marker in the host's */
+.prompt input[type=text].blank-box {
+  display: inline-block; width: 9em; max-width: 100%; margin: 2px .15em; padding: 2px 8px; vertical-align: baseline;
+  font: inherit; font-weight: 500; border: 0; border-bottom: 2px solid var(--acc); border-radius: 6px 6px 0 0;
+}
+.prompt input[type=text].blank-box:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
+pre.code input[type=text].blank-box { width: 8ch; padding: 0 4px; font-size: 16px; }  /* 16px stops phones zooming in */
+.blank {
+  display: inline-block; min-width: 3.2ch; margin: 0 .2em; padding: 0 .35em; border-bottom: 3px solid var(--acc); color: var(--acc);
+  text-align: center; font-size: .72em; font-weight: 700; line-height: 1.5;
+}
+pre.code .blank { font-size: .9em; }
+.answers-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 0; }
+.answers-head h2 { margin: 0; }
 .empty { padding: 40px 0; text-align: center; color: var(--mute); }
 .footer-row { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 8px; }
 
@@ -265,3 +282,45 @@ pre.code {
 .tex-sqrt { display: inline-flex; align-items: stretch; }
 .tex-radicand { border-top: 1px solid currentColor; padding: 0 .15em; margin-top: .12em; }
 .tex-index { font-size: .6em; align-self: flex-start; }
+
+/* segmented control: the theme switch in the top bar */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); flex: none; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; font-weight: 600; font-size: 14px; cursor: pointer; color: var(--mute); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover:not([aria-pressed=true]) { color: var(--ink); background: var(--bg); }
+.seg button[aria-pressed=true] { background: var(--acc); color: var(--acc-t); }
+.theme-switch button { padding: 4px 10px; font-size: 13px; }
+
+/* presenter mode (host page): bigger type for a shared screen, and bars that show percentages.
+   host.js leaves names and attendance out of the page; nothing here hides them. */
+#presenter[aria-pressed=true] { background: var(--acc); color: var(--acc-t); border-color: var(--acc); }
+.bar .val b { font-weight: 700; }
+.bar .val small { color: var(--mute); font-size: inherit; }
+.presenter-note { color: var(--mute); font-size: 14px; }
+body.presenting main { max-width: 1400px; }
+body.presenting .host-prompt { font-size: clamp(30px, 4vw, 58px); line-height: 1.2; }
+body.presenting .bars { gap: 18px; }
+body.presenting .bar .l { font-size: clamp(18px, 2.4vw, 32px); }
+body.presenting .bar .t { height: 44px; border-radius: 10px; }
+body.presenting .hist-bar-wrap { height: 320px; }
+body.presenting .hist-count, body.presenting .hist-label { font-size: 16px; }
+body.presenting .cloud { min-height: 280px; }
+body.presenting .ans { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); max-height: none; font-size: clamp(18px, 2vw, 30px); }
+body.presenting .order-answer, body.presenting .order-table td { font-size: clamp(18px, 2vw, 28px); }
+
+/* poll builder (host page, Polls tab) */
+.stack.tight { gap: 8px; }
+.qhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.qhead .num { font-weight: 700; font-size: 18px; }
+.qhead select { width: auto; flex: 1; min-width: 180px; max-width: 280px; }
+.qhead .tools { display: flex; gap: 6px; margin-left: auto; }
+.opt { display: flex; align-items: center; gap: 8px; }
+.opt input[type=text] { flex: 1; min-width: 0; }
+.opt input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex: none; }
+.opt .n { flex: none; width: 1.6rem; color: var(--mute); font-weight: 700; }
+.nums { display: flex; gap: 14px; flex-wrap: wrap; }
+.nums .field { width: 140px; }
+.builder .sub { font-weight: 600; }
+.add-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.field-err { padding: 8px 12px; font-size: 14px; }
+select.invalid { border-color: var(--bad); }

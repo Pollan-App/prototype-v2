@@ -34,9 +34,9 @@ class Slider(QuestionType):
         return data["correct"] is not None
 
     def grade(self, data, submission):
-        return submission == data["correct"]
+        return 1 if submission == data["correct"] else 0
 
-    def tally(self, data, responses):
+    def count(self, data, responses):
         counts = Counter(r["submission"] for r in responses)
         return {"values": [[value, counts[value]] for value in sorted(counts)], "correct": data["correct"]}
 

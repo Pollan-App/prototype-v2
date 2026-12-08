@@ -40,13 +40,19 @@ def start_redis(data_dir, port):
 
 
 def redis_answers(port):
-    """Whether a Redis on this machine answers PING on `port`."""
-    try:
-        with redis.Redis(host="127.0.0.1", port=port, socket_timeout=1, socket_connect_timeout=1,
-                         retry=None) as client:
-            return bool(client.ping())
-    except redis.RedisError:
-        return False
+    """Whether a Redis on this machine answers PING on `port`. One that is listening but still loading its data is
+    waited for, up to START_TIMEOUT_SECONDS, as `start_redis` waits for its own; one that isn't listening is not."""
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    with redis.Redis(host="127.0.0.1", port=port, socket_timeout=1, socket_connect_timeout=1, retry=None) as client:
+        while True:
+            try:
+                return bool(client.ping())
+            except redis.BusyLoadingError:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.05)
+            except redis.RedisError:
+                return False
 
 
 def _wait_for_ping(process, port, log):

@@ -42,7 +42,7 @@ Deferred features, moved out of the spec. Each one goes into `docs/spec.md` befo
 - [ ] Excel export.
 - [ ] Login rate limiting.
 - [ ] A dedicated device-fingerprint library.
-- [ ] A proper question builder in the host interface.
+- [x] A proper question builder in the host interface (moved into the spec, *Changes `static/` needs* item 4).
 - [ ] Account changes (name, email, password) and what they mean for old results.
 - [ ] Real schema migrations once there is data worth keeping.
 - [ ] A SQLite-only mode, to be tested in its own branch.

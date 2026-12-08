@@ -13,7 +13,10 @@ class Msq(Choice):
         return sorted(submission)
 
     def grade(self, data, submission):
-        return self.is_scored(data) and set(submission) == set(data["correct"])
+        """(correct options ticked − wrong options ticked) ÷ correct options, never below 0."""
+        correct = set(data["correct"])
+        right = len(correct.intersection(submission))
+        return max(0, (right - (len(submission) - right)) / len(correct))
 
     def chosen(self, submission):
         return submission

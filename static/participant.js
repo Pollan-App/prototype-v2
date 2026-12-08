@@ -101,7 +101,8 @@ const errorText = {
 };
 
 // ---- one input per question type: input(q, mine, changed) returns { node, read() }, and read() returns
-// { submission } for the server or { error } for the participant. Add a type here and in src/logic/questions/. ----
+// { submission } for the server or { error } for the participant. An input that draws the prompt itself returns it
+// as `prompt` too. Add a type here and in src/logic/questions/. ----
 
 function choices(q, mine, changed) {
   const multi = q.type === 'msq';
@@ -153,6 +154,38 @@ function slider(q, mine) {
       h('div', { class: 'slider-row' }, h('strong', { class: 'end' }, lo), range, h('strong', { class: 'end' }, hi)),
       h('div', { class: 'slider-type' }, h('label', { for: 'typed' }, 'Or type a number:'), typed, h('span', { class: 'mute' }, `(${lo} to ${hi})`))),
     read: () => value === null ? { error: `Enter a whole number from ${lo} to ${hi}.` } : { submission: value },
+  };
+}
+
+// One box per blank, in the prompt where the blank is; the answer is the list of texts. Some may stay empty, not all.
+// It draws the prompt itself (`prompt`), so render() leaves its own out. Enter moves to the next box, and sends from the last.
+function fillBlanks(q, mine, changed) {
+  const n = q.blanks;
+  const boxes = Array.from({ length: n }, (_, i) => h('input', {
+    type: 'text', class: 'blank-box', maxlength: 128, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+    enterkeyhint: i < n - 1 ? 'next' : 'send', 'aria-label': n > 1 ? `Blank ${i + 1} of ${n}` : 'Blank',
+    oninput: () => changed(filled()),
+    onkeydown: (e) => {
+      // the Enter that confirms a word in an input method (Japanese, Chinese…) is not a request to move on
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      boxes[i + 1] ? boxes[i + 1].focus() : submit();
+    },
+  }));
+  if (Array.isArray(mine)) boxes.forEach((box, i) => { box.value = mine[i] ?? ''; });
+  const filled = () => boxes.some(box => box.value.trim());
+  changed(filled());
+  // rich() numbers the blanks as the server does, so box i always lands in blank i. A blank on a ``` fence line is
+  // never drawn: its box goes under the prompt, labelled with its number, rather than going missing.
+  const placed = new Set();
+  const prompt = h('div', { class: 'prompt' }, ...rich(q.prompt, (i) => boxes[i] ? (placed.add(i), boxes[i]) : '___'));
+  const unplaced = boxes.map((box, i) => [box, i]).filter(([, i]) => !placed.has(i));
+  if (unplaced.length) placed.forEach(i => { boxes[i].placeholder = String(i + 1); });  // so the numbers line up
+  return {
+    prompt,
+    node: unplaced.length ? h('div', { class: 'stack' }, unplaced.map(([box, i]) =>
+      h('label', { class: 'stack' }, h('span', { class: 'mute small' }, `Blank ${i + 1}`), box))) : '',
+    read: () => filled() ? { submission: boxes.map(box => box.value) } : { error: 'Fill in at least one blank first.' },
   };
 }
 
@@ -286,7 +319,7 @@ function orderList(q, mine) {
   };
 }
 
-const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList };
+const inputs = { mcq: choices, msq: choices, frq: freeResponse, slider, order: orderList, fib: fillBlanks };
 
 const orderLabel = (q, index) => q.options.find(o => o.index === index).text;
 
@@ -296,6 +329,7 @@ function answerText(q, mine) {
   if (q.type === 'slider') return String(mine);
   if (q.type === 'order') return mine.map(i => orderLabel(q, i)).join('  →  ');
   if (q.type === 'mcq') return q.options[mine];
+  if (q.type === 'fib') return mine.length === 1 ? mine[0] : mine.map(t => t || '–').join(' | ');  // the spec's one-line text
   return mine.map(i => q.options[i]).join(', ');
 }
 
@@ -337,7 +371,7 @@ function render() {
   S.input = inputs[q.type](q, S.saved, (ok) => { send.disabled = !ok; });
   show(h('div', { class: 'phone' }, ...head,
     h('div', { class: 'row' }, tagPill(q.type)),
-    h('div', { class: 'prompt' }, ...rich(q.prompt)),
+    S.input.prompt || h('div', { class: 'prompt' }, ...rich(q.prompt)),
     S.input.node, send,
     h('div', { id: 'status', class: 'status', role: 'status' })));
 }

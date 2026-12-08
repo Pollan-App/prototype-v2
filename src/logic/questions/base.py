@@ -1,10 +1,14 @@
-"""What the question types share: the checks on a definition and on a submission.
+"""What the question types share: the checks on a definition and on a submission, and the written-answer
+list of a tally (spec: *Tallies*).
 
 A type's `data` is the question's definition without `type` and `prompt`, which every type has.
 """
 
+from collections import Counter
+
 from src.errors import BadRequest
 
+LATEST_SHOWN = 500  # the written-answer list's fixed cap (spec: *Tallies*)
 MIN_OPTIONS = 2
 MAX_OPTIONS = 10
 MAX_OPTION_LENGTH = 200  # an option's label in a definition; a response's limit belongs to its type
@@ -69,6 +73,28 @@ def check_options(value):
     return options
 
 
+def written_answers(responses, text_of, credit_of=None):
+    """The written-answer part of a tally (spec: *Tallies*): `groups`, the responses merged when equal after
+    trimming, lowercasing and collapsing spaces, each shown by its most common spelling; and `latest`, newest
+    first (reverse email order on a tie), at most LATEST_SHOWN. `text_of` gives a stored submission's one-line
+    text; `credit_of`, when given, gives the credit each `latest` entry carries."""
+    spellings = {}  # normalized text -> how often each spelling of it was sent
+    for response in responses:
+        text = text_of(response["submission"])
+        spellings.setdefault(" ".join(text.lower().split()), Counter())[text] += 1
+    groups = [{"text": c.most_common(1)[0][0], "count": c.total()} for c in spellings.values()]
+    groups.sort(key=lambda g: -g["count"])
+    newest = sorted(responses, key=lambda r: (r["timestamp"], r["email"]), reverse=True)[:LATEST_SHOWN]
+    latest = []
+    for r in newest:
+        entry = {"email": r["email"], "first_name": r["first_name"], "last_name": r["last_name"],
+                 "text": text_of(r["submission"]), "timestamp": r["timestamp"]}
+        if credit_of is not None:
+            entry["credit"] = credit_of(r["submission"])
+        latest.append(entry)
+    return {"groups": groups, "latest": latest}
+
+
 def is_index(x, options):
     return is_int(x) and 0 <= x < len(options)
 
@@ -82,24 +108,46 @@ def are_indexes(value, options):
 class QuestionType:
     """One kind of question. A subclass provides:
 
-    validate_fields(data)             the normalized data, or DefinitionError
+    validate_fields(data)             the normalized data, or DefinitionError; `data` includes what
+                                      `from_prompt` derived
     validate_submission(data, value)  the form that is stored, or SubmissionError
     is_scored(data)                   whether the question has a correct answer
-    grade(data, submission)           whether a stored submission is correct
-    tally(data, responses)            responses are {email, first_name, last_name, submission, timestamp}
+    grade(data, submission)           a scored question's credit for a stored submission, from 0 to 1
+    count(data, responses)            the type's own tally; responses are
+                                      {email, first_name, last_name, submission, timestamp}
     readable(data, submission)        a stored submission as text, for the CSV
     random_submission(public)         a valid submission made from the public view, for `simulate`
     """
 
     fields = ()  # the keys a definition may have besides type and prompt
 
-    def validate(self, data):
-        """The checked definition, with defaults filled in. Unknown fields come first, so a typo is named."""
+    def validate(self, data, prompt):
+        """The checked definition, with defaults filled in. `prompt` is the question's checked prompt. What the
+        type needs from it is checked first, since the prompt comes before the type's fields (spec: *Invalid
+        definitions*); then unknown fields, so a typo is named; then the fields themselves."""
+        derived = self.from_prompt(prompt)
         for key in data:
             if key not in self.fields:
                 name = key if is_text(key) else ascii(key)
                 raise DefinitionError(name, f"unknown field {name}")
-        return self.validate_fields(data)
+        return self.validate_fields({**data, **derived})
+
+    def from_prompt(self, prompt):
+        """What the type derives from the prompt and keeps in `data`, or DefinitionError on `prompt`."""
+        return {}
+
+    def host_view(self, data):
+        """What the host writes and reads of `data`: everything but what `from_prompt` derived."""
+        return data
+
+    def tally(self, data, responses):
+        """What the host's live view and the summary show (spec: *Tallies*): the type's own counts and,
+        when the question is scored, `mean_credit`, the unrounded average credit, or None with no responses."""
+        result = self.count(data, responses)
+        if self.is_scored(data):
+            credits = [self.grade(data, r["submission"]) for r in responses]
+            result["mean_credit"] = sum(credits) / len(credits) if credits else None
+        return result
 
     def public_view(self, data):
         """What participants get of the definition: everything but the correct answer."""

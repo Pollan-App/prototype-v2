@@ -34,15 +34,27 @@ The members of a session's group, copied when the session starts. It decides who
 _Avoid_: member list, attendees
 
 **Submission**
-The value a participant sends for a question, in the shape its question type defines (an option index, a list of indexes, a number, or text).
+The value a participant sends for a question, in the shape its question type defines (an option index, a list of indexes, a number, a text, or one text per blank).
 
 **Response**
 One participant's submission to one question in one session, with when it arrived and the device it came from. Answering again replaces the earlier response. "Answer" is fine as a verb ("the participant answers"); the stored thing is a response.
 _Avoid_: vote, submission (for the whole record)
 
+**Credit**
+What one response to a scored question earns, from 0 to 1: the fraction of its parts answered correctly (blanks right, options ticked correctly, items in place). A one-part question earns 1 or 0.
+_Avoid_: marks, points
+
 **Score**
-How many of a poll's scored questions a participant answered correctly, out of how many scored questions the poll has. Optional: a poll with no correct answers has no score. A score has nothing to do with attendance.
+The sum of a participant's credits, out of how many scored questions the poll has. Optional: a poll with no correct answers has no score. A score has nothing to do with attendance.
 _Avoid_: grade, marks
+
+**Blank**
+A gap in a fill-in-the-blank (`fib`) question's prompt, written as three or more underscores. The participant writes one text per blank.
+_Avoid_: gap, slot
+
+**Presenter mode**
+A setting of the host page, for sharing the host's screen with participants, that keeps names, emails, the roster, device warnings and attendance off the screen. It only hides; the page still receives them.
+_Avoid_: projector mode, privacy mode
 
 **Attendance**
 Who was present at a session. A participant is present when their responses meet the host's participation rule (at least one question, or at least a set fraction of the poll's questions); connecting alone does not count. A roster member who is not present is absent. A session with no group has no absentees.
